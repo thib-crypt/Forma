@@ -5,7 +5,7 @@ import SQLite3
 
 /// Where a processed file came from (shown as a badge in the history).
 enum HistoryOrigin: String, Codable, Sendable, CaseIterable {
-    case app, cli, shortcut, watch, schedule, copia, finder, share, service, url, menuBar
+    case app, cli, shortcut, watch, schedule, copia, finder, share, service, url, menuBar, ledge
 
     var label: String {
         switch self {
@@ -20,6 +20,7 @@ enum HistoryOrigin: String, Codable, Sendable, CaseIterable {
         case .service: "Service"
         case .url: "Lien forma://"
         case .menuBar: "Barre des menus"
+        case .ledge: "Ledge"
         }
     }
     /// Jobs started outside the main window, undoable from the Finder menu.
@@ -38,6 +39,7 @@ enum HistoryOrigin: String, Codable, Sendable, CaseIterable {
         case .service: "contextualmenu.and.cursorarrow"
         case .url: "link"
         case .menuBar: "menubar.rectangle"
+        case .ledge: "tray.full"
         }
     }
 }
