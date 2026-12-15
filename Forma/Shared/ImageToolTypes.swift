@@ -290,7 +290,8 @@ enum UpscaleFactor: Int, Codable, CaseIterable, Identifiable, Sendable {
     var label: String { "×\(rawValue)" }
 
     /// Largest input the factor takes: ×4 makes 16 times the pixels (12 Mpx → 192 Mpx, ~0.8 GB while it works).
-    var maxInputPixels: Int { self == .x4 ? 12_000_000 : 50_000_000 }
+    /// « 12 Mpx » includes the 12 MP photos of phones and cameras (4032 × 3024 = 12.19 Mpx).
+    var maxInputPixels: Int { self == .x4 ? 12_600_000 : 50_000_000 }
     var maxInputLabel: String { self == .x4 ? "12 Mpx" : "50 Mpx" }
 
     /// 2 or 4; anything else (an older or newer value) is ×2.

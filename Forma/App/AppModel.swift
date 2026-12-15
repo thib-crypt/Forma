@@ -166,7 +166,7 @@ final class AppModel {
     /// Files dropped on a tool (its sidebar row, or its own window area): opens the tool, adds what it takes, and offers
     /// another tool for the rest. Returns how many files were added.
     @discardableResult
-    func drop(_ urls: [URL], on tool: ToolID) -> Int {
+    func drop(_ urls: [URL], on tool: ToolID, autoStart: Bool? = nil) -> Int {
         guard tool.isAvailable else { return 0 }
         self.tool = tool
         let files = Pipeline.expand(urls)
@@ -174,7 +174,7 @@ final class AppModel {
         let taken = files.filter { !refused.contains($0) }
         let added: Int
         if let m = tool.processMode {
-            added = add(taken, mode: m)
+            added = add(taken, mode: m, autoStart: autoStart)
         } else {
             added = store(for: tool)?.add(taken) ?? 0
         }
