@@ -109,6 +109,7 @@ final class MenuConfigPublisher {
         case .convert: "Conversion en \(last.formatName)"
         case .compress: "Compression"
         case .upscale: "Agrandissement"
+        case nil: last.tool.label
         }
         let n = members.count
         return BatchSummary(id: batch, title: n > 1 ? "\(verb) de \(n) fichiers" : "\(verb) de \(last.input.lastPathComponent)",

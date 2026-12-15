@@ -150,6 +150,37 @@ struct PresenceSection: View {
                  ? "À l'ouverture de session, Forma démarre toujours discrètement dans la barre des menus. Le raccourci global fonctionne depuis n'importe quelle app : appuyez une seconde fois pour refermer."
                  : "Le raccourci global affiche la fenêtre de Forma depuis n'importe quelle app ; appuyez une seconde fois pour la masquer.")
         }
+
+        if store.prefs.showInMenuBar {
+            Section {
+                let tiles = store.prefs.tools.tiles
+                ForEach(Array(tiles.enumerated()), id: \.offset) { i, tool in
+                    Picker("Tuile \(i + 1)", selection: Binding(
+                        get: { tool },
+                        set: { new in
+                            var list = tiles
+                            if let j = list.firstIndex(of: new) { list.swapAt(i, j) } else { list[i] = new }
+                            store.prefs.tools.menuBarTiles = list
+                        })) {
+                        ForEach(ToolID.available) { Label($0.label, systemImage: $0.symbol).tag($0) }
+                    }
+                }
+                LabeledContent("Nombre de tuiles") {
+                    Stepper("\(tiles.count)", value: Binding(
+                        get: { tiles.count },
+                        set: { n in
+                            var list = tiles
+                            if n > list.count, let next = ToolID.available.first(where: { !list.contains($0) }) { list.append(next) }
+                            if n < list.count { list.removeLast(list.count - n) }
+                            store.prefs.tools.menuBarTiles = list
+                        }), in: ToolPreferences.tileRange)
+                }
+            } header: {
+                Text("Panneau de la barre des menus")
+            } footer: {
+                Text("Les outils proposés en tuiles de dépôt, de gauche à droite. Convertir, Compresser et Agrandir traitent aussitôt en arrière-plan ; les autres outils ouvrent les fichiers dans leur page de la fenêtre. Clic droit sur une tuile pour la changer.")
+            }
+        }
     }
 
     private var presenceFooter: String {

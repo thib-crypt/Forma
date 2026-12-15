@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 @main
 enum FormaMain {
@@ -114,6 +115,16 @@ enum AddPanel {
         panel.canChooseDirectories = true
         panel.canChooseFiles = true
         panel.message = "Choisissez des fichiers ou des dossiers pour « \(tool.label) »"
+        switch tool {
+        case .combinePDFs, .splitPDF: panel.allowedContentTypes = [.pdf]
+        case .organizePages:
+            panel.allowedContentTypes = [.pdf]
+            panel.allowsMultipleSelection = false
+            panel.canChooseDirectories = false
+            panel.message = "Choisissez le PDF dont organiser les pages"
+        case .imagesToPDF: panel.allowedContentTypes = [.image]
+        default: break
+        }
         panel.prompt = "Ajouter"
         if panel.runModal() == .OK { AppModel.shared.drop(panel.urls, on: tool) }
     }

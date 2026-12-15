@@ -471,6 +471,30 @@ final class MenuBarController: NSObject {
         return true
     }
 
+    /// Files dropped on the tile of a tool that is not a pipeline mode: they open in its page of the main window.
+    @discardableResult
+    func accept(_ urls: [URL], tool: ToolID) -> Bool {
+        droppedDuringDrag = true
+        let files = Pipeline.expand(urls.filter(\.isFileURL))
+        guard files.contains(where: tool.takes) else {
+            NSSound.beep()
+            post(.init(text: "Rien pour « \(tool.label) »", symbol: "exclamationmark.circle", isError: true))
+            return false
+        }
+        close(animated: false)
+        AppModel.shared.open(tool)
+        AppModel.shared.drop(urls.filter(\.isFileURL), on: tool)
+        NSApp.activate()
+        return true
+    }
+
+    /// Click on the tile of a tool that is not a pipeline mode: opens its page.
+    func open(tool: ToolID) {
+        close(animated: false)
+        AppModel.shared.open(tool)
+        NSApp.activate()
+    }
+
     /// Files dropped on the "Envoyer sur Drop" strip: sent as they are, the link lands on the clipboard.
     @discardableResult
     func acceptDrop(_ urls: [URL]) -> Bool {

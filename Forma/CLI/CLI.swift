@@ -276,12 +276,13 @@ enum CLI {
 
     static func entryJSON(_ e: HistoryEntry) -> [String: Any] {
         var d: [String: Any] = [
-            "id": e.id.uuidString, "date": ISO8601DateFormatter().string(from: e.date), "mode": e.mode.rawValue,
+            "id": e.id.uuidString, "date": ISO8601DateFormatter().string(from: e.date), "mode": e.tool.rawValue,
             "origin": e.origin.rawValue, "input": e.input.path, "inputSize": e.inputSize,
             "outputs": e.outputs.map { ["path": $0.path, "size": $0.size] }, "outputSize": e.outputSize,
             "format": e.formatName, "originalTrashed": e.originalWasTrashed, "undone": e.isUndone,
         ]
         if let b = e.batch { d["batch"] = b.uuidString }
+        if !e.inputs.isEmpty { d["inputs"] = e.inputs.map(\.path) }
         if let s = e.savings { d["savingsPercent"] = Int((s * 100).rounded()) }
         if let n = e.note { d["note"] = n }
         return d
@@ -310,7 +311,7 @@ enum CLI {
         for e in list {
             let flag = e.isUndone ? "↩" : e.outputURLs.contains(where: { FileManager.default.fileExists(atPath: $0.path) }) ? "✓" : "?"
             let pct = e.savings.map { $0 > 0.005 ? " (−\(Int(($0 * 100).rounded())) %)" : "" } ?? ""
-            print("\(flag) \(df.string(from: e.date))  \(e.mode.label.padding(toLength: 10, withPad: " ", startingAt: 0)) \(e.input.lastPathComponent) → \(e.outputs.first.map { ($0.path as NSString).lastPathComponent } ?? "—") · \(e.outputSize.formattedBytes)\(pct)\(e.origin == .app ? "" : "  [\(e.origin.label)]")  \(e.id.uuidString.prefix(8))")
+            print("\(flag) \(df.string(from: e.date))  \(e.tool.label.padding(toLength: 10, withPad: " ", startingAt: 0)) \(e.input.lastPathComponent) → \(e.outputs.first.map { ($0.path as NSString).lastPathComponent } ?? "—") · \(e.outputSize.formattedBytes)\(pct)\(e.origin == .app ? "" : "  [\(e.origin.label)]")  \(e.id.uuidString.prefix(8))")
         }
         return 0
     }

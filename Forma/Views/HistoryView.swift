@@ -6,7 +6,7 @@ struct HistoryView: View {
     @Environment(PreferencesStore.self) private var store
     @State private var history = HistoryModel.shared
     @State private var search = ""
-    @State private var modeFilter: ProcessMode?
+    @State private var modeFilter: ToolID?
     @State private var originFilter: HistoryOrigin?
     @State private var period: Period = .month
     @State private var selection = Set<UUID>()
@@ -42,7 +42,7 @@ struct HistoryView: View {
         let start = period.start
         return history.entries.filter { e in
             if let start, e.date < start { return false }
-            if let modeFilter, e.mode != modeFilter { return false }
+            if let modeFilter, e.tool != modeFilter { return false }
             if let originFilter, e.origin != originFilter { return false }
             if !q.isEmpty {
                 let hay = (e.input.lastPathComponent + " " + e.outputs.map { ($0.path as NSString).lastPathComponent }.joined(separator: " ") + " " + e.formatName)
@@ -95,9 +95,9 @@ struct HistoryView: View {
                 }
                 .help("Période affichée")
                 Menu {
-                    Picker("Mode", selection: $modeFilter) {
-                        Text("Tous les modes").tag(ProcessMode?.none)
-                        ForEach(ProcessMode.allCases) { Label($0.label, systemImage: $0.symbol).tag(ProcessMode?.some($0)) }
+                    Picker("Outil", selection: $modeFilter) {
+                        Text("Tous les outils").tag(ToolID?.none)
+                        ForEach(ToolID.available) { Label($0.label, systemImage: $0.symbol).tag(ToolID?.some($0)) }
                     }
                     Picker("Origine", selection: $originFilter) {
                         Text("Toutes les origines").tag(HistoryOrigin?.none)
@@ -107,7 +107,7 @@ struct HistoryView: View {
                     Label("Filtrer", systemImage: modeFilter == nil && originFilter == nil
                           ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                 }
-                .help("Filtrer par mode ou par origine")
+                .help("Filtrer par outil ou par origine")
             }
         }
         .confirmationDialog("Effacer tout l'historique ?", isPresented: $confirmClear) {
@@ -123,7 +123,7 @@ struct HistoryView: View {
     private var summary: some View {
         let list = filtered.filter { !$0.isUndone }
         let saved = list.reduce(Int64(0)) { $0 + $1.savedBytes }
-        let before = list.reduce(Int64(0)) { $0 + ($1.mode == .upscale ? 0 : $1.inputSize) }
+        let before = list.reduce(Int64(0)) { $0 + ($1.mode == .convert || $1.mode == .compress ? $1.inputSize : 0) }
         return HStack(spacing: 22) {
             Stat(value: "\(list.count)", label: list.count > 1 ? "fichiers traités" : "fichier traité", symbol: "doc.on.doc")
             Stat(value: saved.formattedBytes, label: "économisés", symbol: "arrow.down.circle", tint: .green)
@@ -131,8 +131,8 @@ struct HistoryView: View {
                 Stat(value: "−\(Int((Double(saved) / Double(before) * 100).rounded())) %", label: "en moyenne", symbol: "percent", tint: .green)
             }
             Spacer()
-            ForEach(ProcessMode.allCases) { m in
-                let n = list.filter { $0.mode == m }.count
+            ForEach(ToolID.available) { m in
+                let n = list.filter { $0.tool == m }.count
                 if n > 0 {
                     Label("\(n)", systemImage: m.symbol).font(.callout.monospacedDigit()).foregroundStyle(.secondary).help(m.label)
                 }
@@ -174,6 +174,11 @@ struct HistoryView: View {
         }
         .onKeyPress(.space) {
             guard let e = selected.first else { return .ignored }
+            // Before/after only makes sense for the pipeline tools; the others show their result in Quick Look.
+            guard e.mode != nil else {
+                if let o = e.outputURLs.first(where: { FileManager.default.fileExists(atPath: $0.path) }) { NSWorkspace.shared.open(o) }
+                return .handled
+            }
             PreviewWindow.show(PreviewRequest(source: .history(e)))
             return .handled
         }
@@ -191,10 +196,21 @@ struct HistoryView: View {
                 NSPasteboard.general.writeObjects(outputs as [NSURL])
             }
         }
-        if list.count == 1, let e = list.first, e.readableOriginal != nil, kindOf(e).map(PreviewRenderer.canPreview) == true {
+        if list.count == 1, let e = list.first, e.mode != nil, e.readableOriginal != nil, kindOf(e).map(PreviewRenderer.canPreview) == true {
             Button("Aperçu avant / après") { PreviewWindow.show(PreviewRequest(source: .history(e))) }
         }
-        let originals = list.compactMap(\.readableOriginal).filter { !$0.path.contains("/.Trash/") }
+        let toolEntries = list.filter { $0.mode == nil }
+        if let tool = toolEntries.first?.tool, toolEntries.count == list.count, list.allSatisfy({ $0.tool == tool }) {
+            let inputs = list.flatMap(\.allInputs).filter { FileManager.default.fileExists(atPath: $0.path) }
+            if !inputs.isEmpty {
+                Button("Afficher les fichiers d'origine") { NSWorkspace.shared.activateFileViewerSelecting(inputs) }
+                Button("Rouvrir dans « \(tool.label) »") {
+                    AppDelegate.showMainWindow()
+                    AppModel.shared.drop(inputs, on: tool)
+                }
+            }
+        }
+        let originals = list.filter { $0.mode != nil }.compactMap(\.readableOriginal).filter { !$0.path.contains("/.Trash/") }
         if !originals.isEmpty {
             Button("Afficher l'original") { NSWorkspace.shared.activateFileViewerSelecting(originals) }
             Menu("Retraiter") {
@@ -320,7 +336,7 @@ struct HistoryRow: View {
                 }
                 if entry.origin != .app { Chip(text: entry.origin.label, symbol: entry.origin.symbol, color: .secondary) }
                 if !entry.isUndone { SavingsBadge(savings: entry.savings) }
-                Image(systemName: entry.mode.symbol).foregroundStyle(.secondary).help(entry.mode.label).frame(width: 18)
+                Image(systemName: entry.tool.symbol).foregroundStyle(.secondary).help(entry.tool.label).frame(width: 18)
                 Text(entry.date.formatted(date: .omitted, time: .shortened))
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(minWidth: 40, alignment: .trailing)
             }

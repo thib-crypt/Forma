@@ -56,19 +56,16 @@ struct SidebarToolRow: View {
     let tool: ToolID
     @State private var targeted = false
 
-    private var mode: ProcessMode? { tool.processMode }
-    private var isWorking: Bool { model.isRunning && model.runningMode == mode && mode != nil }
-    private var count: Int { mode.map { model.items(for: $0).count } ?? 0 }
-
     var body: some View {
+        let activity = model.activity(for: tool)
         HStack(spacing: 8) {
             Label(tool.label, systemImage: tool.symbol)
             Spacer(minLength: 4)
-            if isWorking {
-                ToolProgressRing(fraction: model.overallProgress)
-                    .help(model.isPaused ? "En pause" : "Traitement en cours")
-            } else if count > 0 {
-                Text("\(count)")
+            if activity.working {
+                ToolProgressRing(fraction: activity.progress)
+                    .help(activity.paused ? "En pause" : "Traitement en cours")
+            } else if activity.count > 0 {
+                Text("\(activity.count)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -152,6 +149,8 @@ struct ToolPage: View {
                 } bar: {
                     BottomBar()
                 }
+            } else if let store = model.store(for: tool) {
+                ToolStorePage(store: store)
             } else {
                 ContentUnavailableView(tool.label, systemImage: tool.symbol, description: Text("Bientôt dans Forma."))
             }

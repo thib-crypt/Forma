@@ -160,11 +160,138 @@ private struct MenuBarHeader: View {
 
 // MARK: - Drop tiles
 
+/// The drop tiles: favourite tools, chosen in Réglages › Général or from a tile's context menu (2 to 4).
 private struct DropTiles: View {
+    @Environment(PreferencesStore.self) private var store
+
     var body: some View {
+        let tiles = store.prefs.tools.tiles
         HStack(spacing: 8) {
-            ForEach(ProcessMode.allCases) { DropTile(mode: $0) }
+            ForEach(tiles) { tool in
+                Group {
+                    if let mode = tool.processMode { DropTile(mode: mode, compact: tiles.count > 3) }
+                    else { ToolDropTile(tool: tool, compact: tiles.count > 3) }
+                }
+                .contextMenu { TileMenu(tool: tool, tiles: tiles) }
+            }
         }
+    }
+}
+
+/// Context menu of a tile: change the favourite tools.
+private struct TileMenu: View {
+    let tool: ToolID
+    let tiles: [ToolID]
+    @Environment(PreferencesStore.self) private var store
+
+    var body: some View {
+        Menu("Remplacer par") {
+            ForEach(ToolSection.allCases) { section in
+                let choices = section.tools.filter { $0.isAvailable && !tiles.contains($0) }
+                if !choices.isEmpty {
+                    Section(section.title ?? "Général") {
+                        ForEach(choices) { t in
+                            Button(t.label, systemImage: t.symbol) { set(tiles.map { $0 == tool ? t : $0 }) }
+                        }
+                    }
+                }
+            }
+        }
+        if tiles.count < ToolPreferences.tileRange.upperBound {
+            Menu("Ajouter une tuile") {
+                ForEach(ToolID.available.filter { !tiles.contains($0) }) { t in
+                    Button(t.label, systemImage: t.symbol) { set(tiles + [t]) }
+                }
+            }
+        }
+        if tiles.count > ToolPreferences.tileRange.lowerBound {
+            Button("Retirer cette tuile", systemImage: "minus.circle") { set(tiles.filter { $0 != tool }) }
+        }
+        Divider()
+        Button("Tuiles par défaut") { set(ToolPreferences.defaultTiles) }
+            .disabled(tiles == ToolPreferences.defaultTiles)
+    }
+
+    private func set(_ list: [ToolID]) { store.prefs.tools.menuBarTiles = list }
+}
+
+extension ToolID {
+    /// Colour of the tool's tile in the menu bar panel.
+    var tint: Color {
+        if let m = processMode { return m.tint }
+        switch section {
+        case .pdf: return .red
+        case .image: return .purple
+        case .video: return .orange
+        case .audio: return .pink
+        case .general: return .teal
+        }
+    }
+}
+
+/// A tile for a tool that is not a pipeline mode: dropped files open in its page of the main window (its result is
+/// built there, with its options), a click opens that page.
+private struct ToolDropTile: View {
+    let tool: ToolID
+    var compact = false
+    @Environment(AppModel.self) private var model
+    @Environment(MenuBarState.self) private var state
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var targeted = false
+    @State private var hovering = false
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 14, style: .continuous) }
+
+    var body: some View {
+        VStack(spacing: 7) {
+            ZStack {
+                Circle()
+                    .fill(tool.tint.opacity(targeted ? 0.32 : 0.15))
+                    .frame(width: 38, height: 38)
+                Image(systemName: targeted ? "arrow.down" : tool.symbol)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(tool.tint)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .scaleEffect(targeted && !reduceMotion ? 1.08 : 1)
+            VStack(spacing: 2) {
+                Text(tool.label)
+                    .font(.system(size: compact ? 11 : 12, weight: .semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.85)
+                Text(model.store(for: tool).map { $0.items.isEmpty ? "Ouvre la fenêtre" : "\($0.items.count) dans la liste" } ?? "")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: state.fileDragActive ? 122 : 104)
+        .background {
+            shape.fill(targeted ? AnyShapeStyle(tool.tint.opacity(0.16))
+                       : AnyShapeStyle(Color.primary.opacity(hovering ? 0.08 : 0.045)))
+        }
+        .overlay {
+            if targeted {
+                shape.strokeBorder(tool.tint, lineWidth: 1.5)
+            } else if state.fileDragActive {
+                shape.strokeBorder(Color.secondary.opacity(0.45), style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
+            }
+        }
+        .contentShape(shape)
+        .scaleEffect(targeted && !reduceMotion ? 1.03 : 1)
+        .animation(.spring(response: 0.28, dampingFraction: 0.72), value: targeted)
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .onHover { hovering = $0 }
+        .onTapGesture { MenuBarController.shared.open(tool: tool) }
+        .dropDestination(for: URL.self) { urls, _ in
+            MenuBarController.shared.accept(urls, tool: tool)
+        } isTargeted: { targeted = $0 }
+        .help("Déposez des fichiers pour « \(tool.label) » : ils s'ouvrent dans la fenêtre de Forma. Clic droit pour changer les tuiles.")
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -181,6 +308,7 @@ extension ProcessMode {
 
 private struct DropTile: View {
     let mode: ProcessMode
+    var compact = false
     @Environment(AppModel.self) private var model
     @Environment(MenuBarState.self) private var state
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -205,7 +333,7 @@ private struct DropTile: View {
 
             VStack(spacing: 2) {
                 Text(mode.label)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: compact ? 11 : 12, weight: .semibold))
                 TileOptions(mode: mode)
             }
         }

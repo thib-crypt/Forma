@@ -89,6 +89,9 @@ final class AppModel {
     var convertItems: [FileItem] = []
     var compressItems: [FileItem] = []
     var upscaleItems: [FileItem] = []
+    /// Lists of the tools that are not pipeline modes (PDF tools…), one store per tool, kept when switching tools.
+    let toolStores: [ToolID: ToolStore] = Dictionary(uniqueKeysWithValues: ToolID.allCases
+        .filter { $0.engine == .runner }.map { ($0, ToolStore(tool: $0)) })
     var isRunning = false
     var isPaused = false
     var runningMode: ProcessMode?
@@ -100,6 +103,7 @@ final class AppModel {
     private var pauseContinuations: [CheckedContinuation<Void, Never>] = []
 
     private init() {
+        ToolRunners.checkRegistry()
         let prefs = PreferencesStore.shared.prefs
         let saved = prefs.lastTool ?? ToolID(prefs.lastMode)
         let opened = saved.isAvailable ? saved : .convert
@@ -159,13 +163,32 @@ final class AppModel {
     /// another tool for the rest. Returns how many files were added.
     @discardableResult
     func drop(_ urls: [URL], on tool: ToolID) -> Int {
-        guard let m = tool.processMode else { return 0 }
+        guard tool.isAvailable else { return 0 }
         self.tool = tool
         let files = Pipeline.expand(urls)
         let refused = files.filter { !tool.takes($0) }
-        let added = add(files.filter { !refused.contains($0) }, mode: m)
+        let taken = files.filter { !refused.contains($0) }
+        let added: Int
+        if let m = tool.processMode {
+            added = add(taken, mode: m)
+        } else {
+            added = store(for: tool)?.add(taken) ?? 0
+        }
         suggestion = refused.isEmpty ? nil : ToolSuggestion(files: refused, refusedBy: tool, added: added)
         return added
+    }
+
+    /// The list of a tool that is not a pipeline mode.
+    func store(for tool: ToolID) -> ToolStore? { toolStores[tool] }
+
+    /// What the sidebar shows for a tool: its activity while it works, its number of files otherwise.
+    func activity(for tool: ToolID) -> (count: Int, working: Bool, progress: Double, paused: Bool) {
+        if let m = tool.processMode {
+            let working = isRunning && runningMode == m
+            return (items(for: m).count, working, working ? overallProgress : 0, isPaused)
+        }
+        guard let s = store(for: tool) else { return (0, false, 0, false) }
+        return (s.items.count, s.isRunning, s.progress, false)
     }
 
     /// Runs the suggested tool on the files the previous one refused.
@@ -408,6 +431,7 @@ final class AppModel {
         for list in [convertItems, compressItems, upscaleItems] {
             for item in list where item.historyID.map(ids.contains) == true { reset(item) }
         }
+        for store in toolStores.values { store.didUndo(ids) }
         lastBatchSummary = nil
     }
 

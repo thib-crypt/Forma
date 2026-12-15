@@ -50,6 +50,10 @@ struct ToolDropZone: View {
         case .convert: "Images, vidéos, audio, documents, PDF et RAW : plus de 130 formats, traités sur ce Mac."
         case .compress: "Réduisez le poids sans perte visible. Les originaux ne sont jamais modifiés par défaut."
         case .upscale: "Doublez la définition de vos images avec la super-résolution d'Apple,\nexécutée sur le Neural Engine : détails nets, sans halo, sans envoi en ligne."
+        case .combinePDFs: "Un seul PDF, dans l'ordre de la liste. Texte, liens et signets restent intacts."
+        case .splitPDF: "Extrayez des plages de pages, ou un PDF par page. L'original ne change pas."
+        case .organizePages: "Réordonnez, pivotez ou supprimez des pages, puis enregistrez un nouveau PDF."
+        case .imagesToPDF: "Une page par image, dans l'ordre de la liste, avec un mot de passe si besoin."
         default: ""
         }
     }

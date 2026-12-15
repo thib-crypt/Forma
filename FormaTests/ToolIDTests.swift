@@ -18,10 +18,15 @@ struct ToolIDTests {
         #expect(ToolID.allCases == ToolSection.allCases.flatMap(\.tools))
     }
 
-    @Test func onlyThePipelineToolsAreAvailable() {
-        #expect(ToolID.available == [.convert, .compress, .upscale])
-        #expect(ToolID.available.map(\.shortcutDigit) == [1, 2, 3])
+    @Test func availableToolsComeFromTheRegistry() {
+        #expect(ToolID.available == [.convert, .compress, .upscale, .combinePDFs, .splitPDF, .organizePages, .imagesToPDF])
+        #expect(ToolID.available.map(\.shortcutDigit) == [1, 2, 3, 4, 5, 6, 7])
         #expect(ToolID.crop.shortcutDigit == nil)
+        // Availability is exactly "has an engine": the pipeline for the three modes, a runner for the PDF tools.
+        for tool in ToolID.allCases { #expect(tool.isAvailable == (tool.engine != nil)) }
+        for mode in ProcessMode.allCases { #expect(ToolID(mode).engine == .pipeline(mode)) }
+        #expect(ToolSection.pdf.tools.allSatisfy { $0.engine == .runner })
+        #expect(ToolID.transcribe.engine == nil)
     }
 
     @Test func bridgeToProcessMode() {
@@ -52,5 +57,12 @@ struct ToolIDTests {
         #expect(!ToolID.upscale.takes(song))
         #expect(ToolID.convert.takes(song))
         #expect(ToolID.combinePDFs.takes(pdf))
+        // The PDF tools take PDF files only, not the PostScript sources of the same kind.
+        let eps = URL(fileURLWithPath: "/tmp/forma-tests/logo.eps")
+        #expect(ToolID.convert.takes(eps))
+        #expect(!ToolID.splitPDF.takes(eps))
+        #expect(!ToolID.organizePages.takes(photo))
+        #expect(ToolID.imagesToPDF.takes(photo))
+        #expect(!ToolID.imagesToPDF.takes(pdf))
     }
 }

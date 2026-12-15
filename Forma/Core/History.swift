@@ -59,10 +59,16 @@ struct HistoryOutput: Codable, Hashable, Sendable {
 struct HistoryEntry: Identifiable, Hashable, Sendable {
     var id: UUID
     var date: Date
-    var mode: ProcessMode
+    /// The tool that made the entry (column `mode`: rows written before the tools hold a pipeline mode, which has the
+    /// same raw values).
+    var tool: ToolID
     var origin: HistoryOrigin
     var batch: UUID?
+    /// The first (or only) input.
     var input: URL
+    /// Every input of a tool that makes one file from several (column `inputs`); empty for one-input entries.
+    var inputs: [URL] = []
+    /// Total size of the inputs.
     var inputSize: Int64
     var outputs: [HistoryOutput]
     var formatName: String
@@ -72,15 +78,21 @@ struct HistoryEntry: Identifiable, Hashable, Sendable {
     var duration: TimeInterval
     var undoneAt: Date?
 
+    /// The pipeline mode, for the entries made by Convertir, Compresser or Agrandir.
+    var mode: ProcessMode? { tool.processMode }
+    /// All the inputs (one for most entries).
+    var allInputs: [URL] { inputs.isEmpty ? [input] : inputs }
     var outputSize: Int64 { outputs.reduce(0) { $0 + $1.size } }
     var outputURLs: [URL] { outputs.map(\.url) }
     var isUndone: Bool { undoneAt != nil }
     var originalWasTrashed: Bool { trashed.contains { $0.original == input.path } }
+    /// Only conversions and compressions save space; the other tools make new files.
+    private var countsSavings: Bool { mode == .convert || mode == .compress }
     var savings: Double? {
-        guard inputSize > 0, outputSize > 0, mode != .upscale else { return nil }
+        guard countsSavings, inputSize > 0, outputSize > 0 else { return nil }
         return 1 - Double(outputSize) / Double(inputSize)
     }
-    var savedBytes: Int64 { mode == .upscale ? 0 : max(0, inputSize - outputSize) }
+    var savedBytes: Int64 { countsSavings ? max(0, inputSize - outputSize) : 0 }
 
     /// The original as it can be read now: in place, or still in the Trash.
     var readableOriginal: URL? {
@@ -177,6 +189,8 @@ final class HistoryStore: @unchecked Sendable {
             undone_at REAL
         )
         """)
+        // Forma 2.0: every input of the tools that make one file from several (JSON array). Older rows: NULL.
+        if !columns("entries").contains("inputs") { exec("ALTER TABLE entries ADD COLUMN inputs TEXT") }
         exec("CREATE INDEX IF NOT EXISTS entries_date ON entries(date DESC)")
         exec("CREATE INDEX IF NOT EXISTS entries_batch ON entries(batch)")
         exec("""
@@ -207,6 +221,15 @@ final class HistoryStore: @unchecked Sendable {
         sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK
     }
 
+    private func columns(_ table: String) -> Set<String> {
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA table_info(\(table))", -1, &st, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(st) }
+        var out = Set<String>()
+        while sqlite3_step(st) == SQLITE_ROW { if let n = text(st, 1) { out.insert(n) } }
+        return out
+    }
+
     // MARK: Writes
 
     func record(_ e: HistoryEntry) {
@@ -217,12 +240,12 @@ final class HistoryStore: @unchecked Sendable {
         queue.sync {
             guard let db else { return }
             var st: OpaquePointer?
-            let sql = "INSERT OR REPLACE INTO entries(id,date,mode,origin,batch,input,input_size,outputs,format,trashed,note,duration,undone_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)"
+            let sql = "INSERT OR REPLACE INTO entries(id,date,mode,origin,batch,input,input_size,outputs,format,trashed,note,duration,undone_at,inputs) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
             guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK else { return }
             defer { sqlite3_finalize(st) }
             bind(st, 1, e.id.uuidString)
             sqlite3_bind_double(st, 2, e.date.timeIntervalSince1970)
-            bind(st, 3, e.mode.rawValue)
+            bind(st, 3, e.tool.rawValue)
             bind(st, 4, e.origin.rawValue)
             bind(st, 5, e.batch?.uuidString)
             bind(st, 6, e.input.path)
@@ -233,6 +256,7 @@ final class HistoryStore: @unchecked Sendable {
             bind(st, 11, e.note)
             sqlite3_bind_double(st, 12, e.duration)
             if let u = e.undoneAt { sqlite3_bind_double(st, 13, u.timeIntervalSince1970) } else { sqlite3_bind_null(st, 13) }
+            bind(st, 14, HistoryCodec.encodeInputs(e.inputs.map(\.path)))
             sqlite3_step(st)
         }
         Self.postChange()
@@ -279,25 +303,26 @@ final class HistoryStore: @unchecked Sendable {
         queue.sync {
             guard let db else { return [] }
             var st: OpaquePointer?
-            let sql = "SELECT id,date,mode,origin,batch,input,input_size,outputs,format,trashed,note,duration,undone_at FROM entries ORDER BY date DESC LIMIT ?"
+            let sql = "SELECT id,date,mode,origin,batch,input,input_size,outputs,format,trashed,note,duration,undone_at,inputs FROM entries ORDER BY date DESC LIMIT ?"
             guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK else { return [] }
             defer { sqlite3_finalize(st) }
             sqlite3_bind_int(st, 1, Int32(limit))
             let dec = JSONDecoder()
             var out: [HistoryEntry] = []
             while sqlite3_step(st) == SQLITE_ROW {
-                guard let id = UUID(uuidString: text(st, 0) ?? ""),
-                      let mode = ProcessMode(rawValue: text(st, 2) ?? ""),
-                      let input = text(st, 5) else { continue }
+                // Tolerant: an unknown tool id (written by a newer Forma) still loads, so its undo stays available.
+                guard let id = UUID(uuidString: text(st, 0) ?? ""), let input = text(st, 5) else { continue }
+                let tool = HistoryCodec.tool(from: text(st, 2))
                 let outputs = (try? dec.decode([HistoryOutput].self, from: Data((text(st, 7) ?? "[]").utf8))) ?? []
                 let trashed = (try? dec.decode([TrashedFile].self, from: Data((text(st, 9) ?? "[]").utf8))) ?? []
                 out.append(HistoryEntry(
                     id: id,
                     date: Date(timeIntervalSince1970: sqlite3_column_double(st, 1)),
-                    mode: mode,
+                    tool: tool,
                     origin: HistoryOrigin(rawValue: text(st, 3) ?? "") ?? .app,
                     batch: text(st, 4).flatMap(UUID.init(uuidString:)),
                     input: URL(fileURLWithPath: input),
+                    inputs: HistoryCodec.decodeInputs(text(st, 13)).map { URL(fileURLWithPath: $0) },
                     inputSize: sqlite3_column_int64(st, 6),
                     outputs: outputs,
                     formatName: text(st, 8) ?? "",

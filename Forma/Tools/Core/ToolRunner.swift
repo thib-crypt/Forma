@@ -1,0 +1,73 @@
+import Foundation
+
+// The tools that are not pipeline modes (see `ToolID.engine`) each have a runner: what the tool does, with its options,
+// independent of any window. The main window (`ToolStore`), the CLI and, later, the jobs of the Finder and the
+// Shortcuts all go through the registry below.
+
+protocol ToolRunner: Sendable {
+    associatedtype Options: Codable & Sendable
+    static var tool: ToolID { get }
+    /// Options when none are given (the reference app's defaults).
+    static var defaults: Options { get }
+    /// Makes the tool's files from `inputs` (in list order). The context names, writes, records and stops.
+    /// Returns the files written, at their final place.
+    func run(_ inputs: [URL], _ options: Options, _ ctx: ToolContext) async throws -> [URL]
+}
+
+/// A runner with its options as JSON, so callers that only know a `ToolID` can use it.
+struct AnyToolRunner: Sendable {
+    let tool: ToolID
+    private let body: @Sendable ([URL], Data?, ToolContext) async throws -> [URL]
+
+    init<R: ToolRunner>(_ runner: R) {
+        tool = R.tool
+        body = { inputs, json, ctx in
+            try await runner.run(inputs, ToolOptionsCoding.decode(R.Options.self, json, defaults: R.defaults), ctx)
+        }
+    }
+
+    /// `options`: JSON of the tool's options; missing fields take the defaults, `nil` means all defaults.
+    func run(_ inputs: [URL], options: Data?, context: ToolContext) async throws -> [URL] {
+        try await body(inputs, options, context)
+    }
+
+    func run<O: Encodable>(_ inputs: [URL], options: O, context: ToolContext) async throws -> [URL] {
+        try await body(inputs, try JSONEncoder().encode(options), context)
+    }
+}
+
+/// The registry: ToolID → runner.
+enum ToolRunners {
+    static func runner(for tool: ToolID) -> AnyToolRunner? {
+        switch tool {
+        case .combinePDFs: AnyToolRunner(CombinePDFsRunner())
+        case .splitPDF: AnyToolRunner(SplitPDFRunner())
+        case .organizePages: AnyToolRunner(OrganizePagesRunner())
+        case .imagesToPDF: AnyToolRunner(ImagesToPDFRunner())
+        default: nil
+        }
+    }
+
+    /// Every tool that `ToolID.engine` declares as `.runner` must have one here (checked at launch in debug builds).
+    static func checkRegistry() {
+        #if DEBUG
+        for tool in ToolID.allCases where tool.engine == .runner {
+            assert(runner(for: tool) != nil, "\(tool.rawValue) is declared available but has no runner")
+        }
+        #endif
+    }
+}
+
+/// Options are decoded like the preferences: given fields over the defaults, so a partial JSON (CLI, Shortcuts, an
+/// older recipe) works.
+enum ToolOptionsCoding {
+    static func decode<O: Codable>(_ type: O.Type, _ json: Data?, defaults: O) throws -> O {
+        guard let json, !json.isEmpty else { return defaults }
+        guard let base = try JSONSerialization.jsonObject(with: JSONEncoder().encode(defaults)) as? [String: Any],
+              let given = try JSONSerialization.jsonObject(with: json) as? [String: Any] else {
+            return try JSONDecoder().decode(O.self, from: json)
+        }
+        let merged = base.merging(given) { _, new in new }
+        return try JSONDecoder().decode(O.self, from: JSONSerialization.data(withJSONObject: merged))
+    }
+}

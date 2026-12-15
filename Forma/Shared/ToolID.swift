@@ -30,6 +30,12 @@ enum ToolShape: String, Codable, Sendable {
     case perFile, assemble, pages, links
 }
 
+/// What runs a tool (see `ToolID.engine`).
+enum ToolEngine: Hashable, Sendable {
+    case pipeline(ProcessMode)
+    case runner
+}
+
 /// Every tool, declared in sidebar order (`allCases` is that order).
 enum ToolID: String, CaseIterable, Codable, Identifiable, Sendable {
     case convert, compress, crop, transcribe
@@ -138,10 +144,15 @@ enum ToolID: String, CaseIterable, Codable, Identifiable, Sendable {
     }
 
     /// Whether the tool takes this file. Files of unknown type only go to the tools that take every kind.
+    /// The PDF tools take PDF files only (not the PostScript sources that share their kind).
     func takes(_ url: URL) -> Bool {
-        guard let kind = FileDetection.classify(url).mediaKind else { return accepts == Set(MediaKind.allCases) }
+        let input = FileDetection.classify(url)
+        guard let kind = input.mediaKind else { return accepts == Set(MediaKind.allCases) }
+        if takesPDFOnly { return input == .pdf }
         return accepts.contains(kind)
     }
+
+    var takesPDFOnly: Bool { [.combinePDFs, .splitPDF, .organizePages].contains(self) }
 
     /// Bridge to the pipeline for the tools that are one of its modes.
     var processMode: ProcessMode? {
@@ -161,8 +172,19 @@ enum ToolID: String, CaseIterable, Codable, Identifiable, Sendable {
         }
     }
 
+    /// What runs the tool in this build: the registry of tools. `.pipeline` tools go through `Pipeline` (their
+    /// `ProcessMode`); `.runner` tools have a `ToolRunner` in the app's `ToolRunners` (checked at launch in debug
+    /// builds); `nil` means not built yet.
+    var engine: ToolEngine? {
+        switch self {
+        case .convert, .compress, .upscale: processMode.map(ToolEngine.pipeline)
+        case .combinePDFs, .splitPDF, .organizePages, .imagesToPDF: .runner
+        default: nil
+        }
+    }
+
     /// Tools that work in this build. The sidebar, the shortcuts and the palette only show these.
-    var isAvailable: Bool { processMode != nil }
+    var isAvailable: Bool { engine != nil }
 
     static var available: [ToolID] { allCases.filter(\.isAvailable) }
 

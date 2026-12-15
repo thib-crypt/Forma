@@ -522,10 +522,35 @@ struct Preferences: Codable, Equatable, Sendable {
     var globalHotKey: GlobalHotKey? = nil
     var hotKeyAction: HotKeyAction = .menuBarPanel
 
+    // Forma 2.0: options of the tools (their popovers) and the drop tiles of the menu bar panel.
+    var tools = ToolPreferences()
+
     /// The Dock rule actually applied: Forma must stay reachable, so without the menu bar item it can at most
     /// hide its Dock icon while no window is open.
     var effectiveDockIcon: DockIconMode {
         !showInMenuBar && dockIcon == .never ? .withWindows : dockIcon
+    }
+}
+
+/// Options of the tools that are not pipeline modes, as their popovers left them, and the menu bar tiles.
+struct ToolPreferences: Codable, Equatable, Sendable {
+    var combinePDFs = CombinePDFsOptions()
+    var splitPDF = SplitPDFOptions()
+    /// Only the output name is kept: the pages are those of the PDF open in the window.
+    var organizePages = OrganizePagesOptions()
+    /// Never holds the password (session only).
+    var imagesToPDF = ImagesToPDFOptions()
+    /// Tools of the menu bar panel's drop tiles, left to right (2 to 4).
+    var menuBarTiles: [ToolID] = ToolPreferences.defaultTiles
+
+    static let defaultTiles: [ToolID] = [.convert, .compress, .upscale]
+    static let tileRange = 2...4
+
+    /// The tiles to show: available tools only, no duplicates, 2 to 4 of them.
+    var tiles: [ToolID] {
+        var seen = Set<ToolID>()
+        let list = menuBarTiles.filter { $0.isAvailable && seen.insert($0).inserted }
+        return list.count >= Self.tileRange.lowerBound ? Array(list.prefix(Self.tileRange.upperBound)) : Self.defaultTiles
     }
 }
 

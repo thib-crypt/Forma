@@ -121,7 +121,7 @@ enum Pipeline {
         let note: String? = finals.count > 1 ? "\(finals.count) pages"
             : produced.first?.aiUpscaled == false ? "Agrandi sans IA (Lanczos)"
             : companions.first.map { "Images dans « \($0.lastPathComponent) »" }
-        let entry = HistoryEntry(id: UUID(), date: Date(), mode: mode, origin: origin, batch: batch, input: input,
+        let entry = HistoryEntry(id: UUID(), date: Date(), tool: ToolID(mode), origin: origin, batch: batch, input: input,
                                  inputSize: originalSize, outputs: (finals + companions).map { HistoryOutput(path: $0.path, size: $0.fileSize) },
                                  formatName: format.name, trashed: trashed, note: note, duration: Date().timeIntervalSince(started))
         HistoryStore.shared.record(entry)

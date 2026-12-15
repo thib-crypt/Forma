@@ -104,7 +104,7 @@ struct PreviewView: View {
     private var mode: ProcessMode {
         switch request.source {
         case .item(_, let m): m
-        case .history(let e): e.mode
+        case .history(let e): e.mode ?? .convert
         }
     }
     private var kind: MediaKind {
