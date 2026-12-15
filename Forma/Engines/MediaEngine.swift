@@ -138,8 +138,8 @@ enum MediaEngine {
         ]
         guard let c = container, ok[c]?.contains(vcodec) == true else { return nil }
         var args = ["-hide_banner", "-nostdin", "-y", "-progress", "pipe:1", "-nostats", "-i", job.input.path]
-        // A subtitle track attached to the row goes in as is (the streams are still copied).
-        let softSub = job.subtitle.flatMap { s in softSubtitleCodec(container: c).map { (s.url, $0) } }
+        // A subtitle track (the row's, else the sidecar file) goes in as is: the streams are still copied.
+        let softSub = subtitleFile(job).flatMap { url in softSubtitleCodec(container: c).map { (url, $0) } }
         if let softSub { args += ["-i", softSub.0.path] }
         args += ["-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy"]
         let audioOK: [String: Set<String>] = ["mp4": ["aac", "mp3", "alac", "ac3", "eac3", "opus", "flac"], "mov": ["aac", "mp3", "alac", "pcm_s16le", "pcm_s24le", "ac3"],
@@ -153,6 +153,11 @@ enum MediaEngine {
         args += extra.filter { $0 != "-tag:v" && $0 != "hvc1" }
         args += ["-f", c, out.path]
         return args
+    }
+
+    /// The subtitles of a video: those attached to its row, else the sidecar file (movie.srt / movie.vtt / movie.fr.srt …).
+    static func subtitleFile(_ job: Job) -> URL? {
+        job.subtitle?.url ?? (job.video.autoAttachSubtitles ? sidecarSubtitle(for: job.input) : nil)
     }
 
     /// The text codec of a subtitle track in a container, nil when it has none.
@@ -214,8 +219,7 @@ enum MediaEngine {
             return a
 
         case .video(let container, let forcedV, let forcedA, let extra):
-            // Subtitles attached to the row, else the sidecar file (movie.srt / movie.vtt / movie.fr.srt …)
-            let sub = job.subtitle?.url ?? (job.video.autoAttachSubtitles ? sidecarSubtitle(for: job.input) : nil)
+            let sub = subtitleFile(job)
             let burn = job.burnsSubtitles
             var subInput: Int?
             if let sub, !burn { a += ["-i", sub.path]; subInput = inputCount; inputCount += 1 }
