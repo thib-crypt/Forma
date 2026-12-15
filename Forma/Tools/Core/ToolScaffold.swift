@@ -49,11 +49,15 @@ struct ToolDropZone: View {
         switch tool {
         case .convert: "Images, vidéos, audio, documents, PDF et RAW : plus de 130 formats, traités sur ce Mac."
         case .compress: "Réduisez le poids sans perte visible. Les originaux ne sont jamais modifiés par défaut."
-        case .upscale: "Doublez la définition de vos images avec la super-résolution d'Apple,\nexécutée sur le Neural Engine : détails nets, sans halo, sans envoi en ligne."
+        case .upscale: "Agrandissez vos images ×2 ou ×4 avec la super-résolution d'Apple,\nexécutée sur le Neural Engine : détails nets, sans halo, sans envoi en ligne."
         case .combinePDFs: "Un seul PDF, dans l'ordre de la liste. Texte, liens et signets restent intacts."
         case .splitPDF: "Extrayez des plages de pages, ou un PDF par page. L'original ne change pas."
         case .organizePages: "Réordonnez, pivotez ou supprimez des pages, puis enregistrez un nouveau PDF."
         case .imagesToPDF: "Une page par image, dans l'ordre de la liste, avec un mot de passe si besoin."
+        case .crop: "Retirez des marges, rognez les bords vides ou recadrez aux proportions voulues.\nLes PDF gardent leur texte et leurs liens."
+        case .removeBackground: "Le sujet est détouré sur ce Mac par Vision, sur fond transparent."
+        case .vectorize: "Chaque image devient un SVG net à toutes les tailles : logo, photo ou noir et blanc."
+        case .appIcons: "Une icône macOS (.icns), Windows (.ico) et iOS (AppIcon.appiconset) à partir d'une seule image."
         default: ""
         }
     }

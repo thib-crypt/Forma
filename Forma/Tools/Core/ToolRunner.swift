@@ -40,6 +40,10 @@ enum ToolRunners {
         case .splitPDF: AnyToolRunner(SplitPDFRunner())
         case .organizePages: AnyToolRunner(OrganizePagesRunner())
         case .imagesToPDF: AnyToolRunner(ImagesToPDFRunner())
+        case .crop: AnyToolRunner(CropRunner())
+        case .removeBackground: AnyToolRunner(RemoveBackgroundRunner())
+        case .vectorize: AnyToolRunner(VectorizeRunner())
+        case .appIcons: AnyToolRunner(AppIconsRunner())
         default: nil
         }
     }

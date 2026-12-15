@@ -123,6 +123,13 @@ enum AddPanel {
             panel.canChooseDirectories = false
             panel.message = "Choisissez le PDF dont organiser les pages"
         case .imagesToPDF: panel.allowedContentTypes = [.image]
+        case .crop: panel.allowedContentTypes = [.image, .pdf]
+        case .removeBackground, .vectorize: panel.allowedContentTypes = [.image]
+        case .appIcons:
+            panel.allowedContentTypes = [.image]
+            panel.allowsMultipleSelection = false
+            panel.canChooseDirectories = false
+            panel.message = "Choisissez l'image de l'icône (1024 × 1024 px ou plus)"
         default: break
         }
         panel.prompt = "Ajouter"

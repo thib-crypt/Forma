@@ -8,6 +8,7 @@ enum CLI {
 
     static func shouldHandle(_ args: [String]) -> Bool {
         guard args.count > 1 else { return false }
+        if imageToolCommands[args[1]] != nil { return true }
         return commands.contains(args[1])
     }
 
@@ -36,6 +37,7 @@ enum CLI {
         case "finder": return finder(rest)
         case "drop": return drop(rest)
         case let c where toolCommands[c] != nil: return tool(toolCommands[c]!, rest)
+        case let c where imageToolCommands[c] != nil: return imageTool(imageToolCommands[c]!, rest)
         case "info":
             for p in rest {
                 let u = URL(fileURLWithPath: p)
@@ -619,6 +621,18 @@ enum CLI {
                                nouveau PDF avec ces pages dans cet ordre : « <nom> (modifié).pdf »
       forma images-to-pdf <images…> [--page-size fit|a4|letter|210x297mm] [--quality 40-100] [--password <mdp>]
                                une page par image : « <première image>.pdf »
+      Ces commandes acceptent aussi --overwrite, --json et --quiet. Les résultats vont dans l'historique.
+
+    OUTILS IMAGE
+      forma crop <images|pdf…> [--top N] [--bottom N] [--left N] [--right N] [--auto-trim] [--fuzz 0-50]
+                 [--ratio L:H [--anchor center|top|bottom|left|right|smart]] [-o <dossier>]
+                               « <nom>_rogné » ; marges en px (images) ou en mm (PDF, texte et liens gardés)
+      forma remove-background <images…> [--crop] [--background #RRGGBB] [--format png|heic]
+                               « <nom>_détouré.png » ; une image sans sujet est ignorée, les autres continuent
+      forma vectorize <images…> [--style logo|photo|bw] [-o <dossier>]
+                               « <nom>.svg », tracé par vtracer
+      forma app-icons <image> [--macos] [--windows] [--ios] [--shape none|continuous] [-o <dossier>]
+                               dossier « <nom> (icônes d'app) » : AppIcon.icns, AppIcon.ico, AppIcon.appiconset
       Ces commandes acceptent aussi --overwrite, --json et --quiet. Les résultats vont dans l'historique.
 
     RECETTES & INTÉGRATION FINDER

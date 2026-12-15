@@ -540,6 +540,15 @@ struct ToolPreferences: Codable, Equatable, Sendable {
     var organizePages = OrganizePagesOptions()
     /// Never holds the password (session only).
     var imagesToPDF = ImagesToPDFOptions()
+    // Image tools (lot 3).
+    var crop = CropOptions()
+    var removeBackground = RemoveBackgroundOptions()
+    /// Only the style for every row: the per-row styles live in the window.
+    var vectorize = VectorizeOptions()
+    var appIcons = AppIconsOptions()
+    /// Agrandir: factor of the window's tool, the CLI's default and Shortcuts' choice. The Finder menu, Services,
+    /// recipes and watched folders keep ×2 (`ProcessingSnapshot.upscaleFactor` stays nil there).
+    var upscaleFactor = 4
     /// Tools of the menu bar panel's drop tiles, left to right (2 to 4).
     var menuBarTiles: [ToolID] = ToolPreferences.defaultTiles
 

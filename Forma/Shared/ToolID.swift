@@ -149,6 +149,7 @@ enum ToolID: String, CaseIterable, Codable, Identifiable, Sendable {
         let input = FileDetection.classify(url)
         guard let kind = input.mediaKind else { return accepts == Set(MediaKind.allCases) }
         if takesPDFOnly { return input == .pdf }
+        if self == .crop, kind == .document { return input == .pdf }   // images and PDF, not PostScript
         return accepts.contains(kind)
     }
 
@@ -179,6 +180,7 @@ enum ToolID: String, CaseIterable, Codable, Identifiable, Sendable {
         switch self {
         case .convert, .compress, .upscale: processMode.map(ToolEngine.pipeline)
         case .combinePDFs, .splitPDF, .organizePages, .imagesToPDF: .runner
+        case .crop, .removeBackground, .vectorize, .appIcons: .runner
         default: nil
         }
     }
