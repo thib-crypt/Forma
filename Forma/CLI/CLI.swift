@@ -4,7 +4,8 @@ import AppKit
 /// `forma` command-line interface (the app binary itself, symlinked into /usr/local/bin).
 enum CLI {
     static let commands: Set<String> = ["convert", "compress", "upscale", "formats", "tools", "help", "--help", "-h", "--version", "version", "info", "history", "undo", "optimize", "request", "run", "finder", "drop",
-                                          "combine-pdfs", "split-pdf", "organize-pages", "images-to-pdf"]
+                                          "combine-pdfs", "split-pdf", "organize-pages", "images-to-pdf",
+                                          "estimate"]
 
     static func shouldHandle(_ args: [String]) -> Bool {
         guard args.count > 1 else { return false }
@@ -35,6 +36,7 @@ enum CLI {
         case "run": return runRecipe(rest)
         case "finder": return finder(rest)
         case "drop": return drop(rest)
+        case "estimate": return estimate(rest)
         case let c where toolCommands[c] != nil: return tool(toolCommands[c]!, rest)
         case "info":
             for p in rest {
@@ -590,6 +592,8 @@ enum CLI {
       forma history [-n 20] [--json]   derniers traitements (toutes origines)
       forma undo [<id>…]       annule le dernier lot (ou les entrées données)
       forma formats            liste des formats de sortie
+      forma estimate <fichiers…> [--to <format>] [--mode compress|convert] [--verify] [--json]
+                               taille estimée avant traitement (--verify : compare au vrai résultat)
       forma tools              état des moteurs (ffmpeg, ImageMagick…)
 
     OPTIONS

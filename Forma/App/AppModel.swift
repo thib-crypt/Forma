@@ -31,6 +31,7 @@ final class FileItem: Identifiable {
     var note: String?
     var resolutionBadge: String?       // upscale mode: "3000 × 2000" instead of a size delta
     var targetOverride: String?        // per-file output format
+    var presetOverride: String?        // per-file preset (`RowPreset`), raw value of the kind's preset
     var thumbnail: NSImage?
     var startedAt: Date?
     var finishedAt: Date?
@@ -294,6 +295,8 @@ final class AppModel {
         if Task.isCancelled { item.status = .cancelled; return }
         item.status = .processing(0.02)
         item.startedAt = Date()
+        var snapshot = snapshot
+        RowPreset.apply(item.presetOverride, kind: item.kind, mode: mode, to: &snapshot)
         let url = item.url
         let override = item.overrideFormat
         let throttle = ProgressThrottle()

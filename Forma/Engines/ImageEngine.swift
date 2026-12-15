@@ -645,10 +645,12 @@ enum ImageEngine {
         let url = file.url
         switch job.format.id {
         case "PNG":
-            if job.settings.lossyPNG, job.settings.quality() < 95, Tool.pngquant.isAvailable {
+            // pngquant always drops the metadata on macOS: it only runs when nothing is to be kept. (Before 2.0 the same
+            // happened by accident: with metadata kept, a repeated --force made it fail.)
+            if job.settings.lossyPNG, job.settings.quality() < 95, job.settings.stripsEverything, Tool.pngquant.isAvailable {
                 let q = job.settings.quality()
                 let r = try await ProcessRunner.run(Tool.pngquant.path!, ["--quality=\(max(0, q - 20))-\(q)", "--speed", "3", "--force",
-                                                                         "--skip-if-larger", "--ext", ".png", job.settings.stripsEverything ? "--strip" : "--force", "--", url.path])
+                                                                         "--skip-if-larger", "--ext", ".png", "--strip", "--", url.path])
                 _ = r // 98/99 = quality too low / larger: keep the lossless file
             }
             if Tool.oxipng.isAvailable {

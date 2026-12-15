@@ -6,6 +6,8 @@ struct FormatPicker: View {
     let kind: MediaKind
     @Binding var selection: String
     var allowAuto = false
+    /// Offers « Garder l'original » (`FormatRules.keep`): the file keeps its format.
+    var allowKeep = false
     @State private var query = ""
     @FocusState private var focused: Bool
 
@@ -13,13 +15,23 @@ struct FormatPicker: View {
         let list = FormatCatalog.outputs(for: kind)
         guard !query.isEmpty else { return list }
         let q = query.lowercased()
-        return list.filter { $0.name.lowercased().contains(q) || $0.ext.contains(q) || $0.detail.lowercased().contains(q) || $0.group.lowercased().contains(q) }
+        let hits = list.filter { $0.name.lowercased().contains(q) || $0.ext.contains(q) || $0.detail.lowercased().contains(q) || $0.group.lowercased().contains(q) }
+        // Names and extensions that start with the query come first.
+        return hits.filter { $0.name.lowercased().hasPrefix(q) || $0.ext.hasPrefix(q) }
+            + hits.filter { !($0.name.lowercased().hasPrefix(q) || $0.ext.hasPrefix(q)) }
     }
 
+    private var showsKeep: Bool {
+        allowKeep && (query.isEmpty || "garder l'original même format".contains(query.lowercased()))
+    }
+
+    /// Sections: the common formats first, then the others by family. A search keeps the best matches on top.
     private var groups: [(String, [FormatDescriptor])] {
-        var order: [String] = []
-        var map: [String: [FormatDescriptor]] = [:]
-        for f in formats {
+        if !query.isEmpty { return formats.isEmpty ? [] : [("Résultats", formats)] }
+        let common = formats.filter(\.popular)
+        var order: [String] = common.isEmpty ? [] : ["Courants"]
+        var map: [String: [FormatDescriptor]] = common.isEmpty ? [:] : ["Courants": common]
+        for f in formats where !f.popular {
             let g = kind == .video && f.kind == .audio ? "Extraire l'audio"
                 : kind == .document && f.kind == .office ? "Extraire le texte" : f.group
             if map[g] == nil { order.append(g) }
@@ -43,9 +55,20 @@ struct FormatPicker: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if allowAuto && query.isEmpty {
-                        chip(id: "", name: "Auto", detail: "Réglage général")
-                            .padding(.horizontal, 12)
+                    if (allowAuto && query.isEmpty) || showsKeep {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if showsKeep {
+                                Text("GARDER L'ORIGINAL")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 2)
+                            }
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 6)], spacing: 6) {
+                                if allowAuto && query.isEmpty { chip(id: "", name: "Auto", detail: "Réglage général") }
+                                if showsKeep { chip(id: FormatRules.keep, name: "Garder", detail: "Même format que l'original") }
+                            }
+                        }
+                        .padding(.horizontal, 12)
                     }
                     ForEach(groups, id: \.0) { group, items in
                         VStack(alignment: .leading, spacing: 6) {
@@ -59,7 +82,7 @@ struct FormatPicker: View {
                             .padding(.horizontal, 12)
                         }
                     }
-                    if formats.isEmpty {
+                    if formats.isEmpty && !showsKeep {
                         Text("Aucun format trouvé").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(30)
                     }
                 }

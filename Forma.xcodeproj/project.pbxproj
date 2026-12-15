@@ -32,6 +32,7 @@
 		2E45FF3ABF4CA171D8CEC0A5 /* SplitPDFView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB0F3BD23203BCA7A76D2FAA /* SplitPDFView.swift */; };
 		2E89428BD570C7442531DCA6 /* MenuBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21515917D5FCE254149CC148 /* MenuBarView.swift */; };
 		2FB3DEA811A1BA4D3DC843F0 /* RequestRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C455EB16C1ACDC4EDB08CC1 /* RequestRouter.swift */; };
+		30DA8FDB1CE0FAAEF77753FA /* RowOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 719BDFB0DC534580E4E4C6A1 /* RowOptions.swift */; };
 		319445B93E6B400006248069 /* PreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6246784DFF019E7619D33617 /* PreviewView.swift */; };
 		32844D72D86254BCF3BAECE7 /* GroupContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93EE1DBBF46442507F25A7FB /* GroupContainer.swift */; };
 		3856B61F489D6C4718F7C1B9 /* Clipboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE7698D8E5EF2108EA67BDD5 /* Clipboard.swift */; };
@@ -73,6 +74,7 @@
 		83ADAA8C4448835B6406C212 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2855B9E54E9542E6E321ECE /* HistoryView.swift */; };
 		83C58CA2D3C20DD278899569 /* DropTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A951680BEB77C5750A6DA28A /* DropTypes.swift */; };
 		87F54790512133CADBF582B3 /* MenuBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71BFDE70880DAA8FCF8E23B9 /* MenuBarController.swift */; };
+		8A08BCE85A7C2552C2C34414 /* CLIEstimate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C14AECBA513C2043D5D1CBA9 /* CLIEstimate.swift */; };
 		8AA692312F337B786785ABB2 /* CLIDrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C8713CC3A5925FA18DF9A88 /* CLIDrop.swift */; };
 		8AEB33649C1432F72A96EEDF /* MenuBuilderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6E7EC070538A9B047A98D8A /* MenuBuilderTests.swift */; };
 		8C7EF080A6CC1C46A868B80B /* FormaFinder.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F3036E2FA086BE2224A50843 /* FormaFinder.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -90,6 +92,7 @@
 		A212FDCB9DD62791F99DC74A /* InstanceLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB534D23A6BA8C3C337F31D8 /* InstanceLock.swift */; };
 		A630B13B8836871183D3D7D1 /* DropTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C506C38E83EDE0C7B9B7BDD6 /* DropTests.swift */; };
 		A6B2831A227988E8234CCE07 /* Formats.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B46A32095F18429D3F4D8FE /* Formats.swift */; };
+		A6E86A7AC7CC6A9F2C176B54 /* FileTableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4AC7FC4CF8718223B33B5F6 /* FileTableView.swift */; };
 		A7570EFA554201B19E57A0C5 /* ExternalRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3D37259A3BF595C35111EEA /* ExternalRequest.swift */; };
 		A84606D454FDFF2799C4C572 /* DropTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A951680BEB77C5750A6DA28A /* DropTypes.swift */; };
 		A86083BCE84EA98CF45D2AE5 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 85A04D740D98F94AF8D1C01A /* Assets.xcassets */; };
@@ -97,6 +100,7 @@
 		AA2189B8336D303D50571DB5 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07F6AAC3738BFAD1B2E44A /* ShareViewController.swift */; };
 		AC5EDD85A73A52587F6E48A2 /* FileListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 159847073BFDC3AF7233FCB1 /* FileListView.swift */; };
 		AD6EE00A8096677B4D37A268 /* ToolRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = D868D7367573A088CFB9B257 /* ToolRunner.swift */; };
+		ADDD5B28303E2967C18875DE /* SizeEstimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BC76BD54F3EB9D45A9B47B4 /* SizeEstimator.swift */; };
 		AFD7F4494CEBC30F9CAC609B /* PreviewRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 228BEE5EFA30EFA056A2F99A /* PreviewRenderer.swift */; };
 		B023BF6B0E2B814D037FA030 /* PDFToolTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82EF2659B1350CA8AFB180C2 /* PDFToolTypes.swift */; };
 		B3DE51D3262DB875F2CE1860 /* ImagesToPDFView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E928F32EF1F64EA6E7092FD /* ImagesToPDFView.swift */; };
@@ -222,6 +226,8 @@
 		64D1468BCA9624A5D85C171E /* ExtensionStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionStatus.swift; sourceTree = "<group>"; };
 		66B6C3CC6FD798C424E99E32 /* OrganizePagesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrganizePagesView.swift; sourceTree = "<group>"; };
 		6939C9DE2E3E606620791332 /* CombinePDFsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CombinePDFsView.swift; sourceTree = "<group>"; };
+		6BC76BD54F3EB9D45A9B47B4 /* SizeEstimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SizeEstimator.swift; sourceTree = "<group>"; };
+		719BDFB0DC534580E4E4C6A1 /* RowOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RowOptions.swift; sourceTree = "<group>"; };
 		71BFDE70880DAA8FCF8E23B9 /* MenuBarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarController.swift; sourceTree = "<group>"; };
 		71EDD8B35978D30E8746D2B4 /* Output.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Output.swift; sourceTree = "<group>"; };
 		76A573D7DECAA5A8A8DC6D34 /* History.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = History.swift; sourceTree = "<group>"; };
@@ -251,6 +257,7 @@
 		BB534D23A6BA8C3C337F31D8 /* InstanceLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstanceLock.swift; sourceTree = "<group>"; };
 		BD12C80A08799BD975B118A2 /* Tools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tools.swift; sourceTree = "<group>"; };
 		BF34CCB99D9E24FBD72E8FF3 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		C14AECBA513C2043D5D1CBA9 /* CLIEstimate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIEstimate.swift; sourceTree = "<group>"; };
 		C386D116CE3BC6758D291BF4 /* ToolScaffold.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolScaffold.swift; sourceTree = "<group>"; };
 		C4FE13BCD7CFAB0EF231AEEC /* CLI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLI.swift; sourceTree = "<group>"; };
 		C506C38E83EDE0C7B9B7BDD6 /* DropTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DropTests.swift; sourceTree = "<group>"; };
@@ -269,6 +276,7 @@
 		E991158AF7346149E458B039 /* ToolListViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolListViews.swift; sourceTree = "<group>"; };
 		F2855B9E54E9542E6E321ECE /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
 		F3036E2FA086BE2224A50843 /* FormaFinder.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FormaFinder.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F4AC7FC4CF8718223B33B5F6 /* FileTableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileTableView.swift; sourceTree = "<group>"; };
 		F9EB454F70E65241F7B47CBF /* Forma.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Forma.entitlements; sourceTree = "<group>"; };
 		FB10E548CCEC5A8056D75F6D /* FinderSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FinderSettingsView.swift; sourceTree = "<group>"; };
 		FBFA79C884391251E8DC055B /* PDFTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFTools.swift; sourceTree = "<group>"; };
@@ -320,6 +328,7 @@
 			children = (
 				C4FE13BCD7CFAB0EF231AEEC /* CLI.swift */,
 				4C8713CC3A5925FA18DF9A88 /* CLIDrop.swift */,
+				C14AECBA513C2043D5D1CBA9 /* CLIEstimate.swift */,
 				35D4283B3C700AFA77F44291 /* CLITools.swift */,
 			);
 			path = CLI;
@@ -398,6 +407,7 @@
 				15C6F364287EDF464E970441 /* ClipboardSettingsView.swift */,
 				9CC0F055E2936A1606172285 /* DropViews.swift */,
 				159847073BFDC3AF7233FCB1 /* FileListView.swift */,
+				F4AC7FC4CF8718223B33B5F6 /* FileTableView.swift */,
 				FB10E548CCEC5A8056D75F6D /* FinderSettingsView.swift */,
 				D639EC8388751920AE6C1A83 /* FormatPicker.swift */,
 				F2855B9E54E9542E6E321ECE /* HistoryView.swift */,
@@ -501,6 +511,7 @@
 				FBFA79C884391251E8DC055B /* PDFTools.swift */,
 				33232C90819E6E7F839D2CFC /* Pipeline.swift */,
 				228BEE5EFA30EFA056A2F99A /* PreviewRenderer.swift */,
+				6BC76BD54F3EB9D45A9B47B4 /* SizeEstimator.swift */,
 				9BD6618ED7A56DF61166678A /* Upscaler.swift */,
 			);
 			path = Engines;
@@ -524,6 +535,7 @@
 				3F7A2C059158514B158C8E1B /* HistoryModel.swift */,
 				BB534D23A6BA8C3C337F31D8 /* InstanceLock.swift */,
 				3C47C29119BBD9D513BAFD6C /* Presence.swift */,
+				719BDFB0DC534580E4E4C6A1 /* RowOptions.swift */,
 				B132EBD9D7C56C56430DE623 /* Updater.swift */,
 				7D3F8D9E773115BC98784694 /* WindowRouter.swift */,
 			);
@@ -744,6 +756,7 @@
 				3EF76A180AA9C9CEA9C1819C /* BottomBar.swift in Sources */,
 				D2B20539A265C9024F6D761A /* CLI.swift in Sources */,
 				8AA692312F337B786785ABB2 /* CLIDrop.swift in Sources */,
+				8A08BCE85A7C2552C2C34414 /* CLIEstimate.swift in Sources */,
 				81F8EA58551438EF486ABD32 /* CLITools.swift in Sources */,
 				3856B61F489D6C4718F7C1B9 /* Clipboard.swift in Sources */,
 				028E62E2965902B92612B440 /* ClipboardRules.swift in Sources */,
@@ -761,6 +774,7 @@
 				50B82552E5B0F068CFA3634E /* ExtensionStatus.swift in Sources */,
 				D51929C115C5D637B81DC3C3 /* ExternalRequest.swift in Sources */,
 				AC5EDD85A73A52587F6E48A2 /* FileListView.swift in Sources */,
+				A6E86A7AC7CC6A9F2C176B54 /* FileTableView.swift in Sources */,
 				D5752133B287B4E40A82EE3D /* FinderSettingsView.swift in Sources */,
 				8E706B02336CB7945C5DF6E1 /* FormaApp.swift in Sources */,
 				5CFF4E1F7ADF9B341415B33B /* FormatPicker.swift in Sources */,
@@ -801,11 +815,13 @@
 				7340D65356224F68D98B71C2 /* Recipes.swift in Sources */,
 				3F42E72ABAC20B22158D5575 /* RequestPlanner.swift in Sources */,
 				2FB3DEA811A1BA4D3DC843F0 /* RequestRouter.swift in Sources */,
+				30DA8FDB1CE0FAAEF77753FA /* RowOptions.swift in Sources */,
 				6157112E413718C34D00BA37 /* Services.swift in Sources */,
 				05B93CC417A97CE4A8239A9E /* Settings.swift in Sources */,
 				6C2FC8BA257AC32C6410BA24 /* SettingsParityViews.swift in Sources */,
 				9F4EB9675CCD63650B0BE81B /* SettingsView.swift in Sources */,
 				5C3EEB74781EEC8E2B192E4E /* SharedTypes.swift in Sources */,
+				ADDD5B28303E2967C18875DE /* SizeEstimator.swift in Sources */,
 				FA75104A7010B2ADAE5F7790 /* SplitPDFEngine.swift in Sources */,
 				CA8C40682A77314BCDC32FB0 /* SplitPDFOptions.swift in Sources */,
 				2E45FF3ABF4CA171D8CEC0A5 /* SplitPDFView.swift in Sources */,
