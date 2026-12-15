@@ -55,6 +55,7 @@
 		4E34DC302F6657FC9FC5B762 /* MediaEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 388BAF323CB391F4DC0B2C87 /* MediaEngine.swift */; };
 		50ADEA48DCA449052EEE8D65 /* ToolIDTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0558028D7A0C483A4CA06C37 /* ToolIDTests.swift */; };
 		50B82552E5B0F068CFA3634E /* ExtensionStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64D1468BCA9624A5D85C171E /* ExtensionStatus.swift */; };
+		53CEA87A6DC35F76DEAFB5D4 /* MediaToolIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8EFDA3F0EB07227F4DBD68D /* MediaToolIntents.swift */; };
 		56D69446825F1AC735ABFBF0 /* PDFTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBFA79C884391251E8DC055B /* PDFTools.swift */; };
 		584859F3FB0933539EF04554 /* PDFToolTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82EF2659B1350CA8AFB180C2 /* PDFToolTypes.swift */; };
 		593FA43A6ADB81A57B871A82 /* MediaAssembly.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB9475BEC98E424D2A06652F /* MediaAssembly.swift */; };
@@ -303,6 +304,7 @@
 		C4FE13BCD7CFAB0EF231AEEC /* CLI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLI.swift; sourceTree = "<group>"; };
 		C506C38E83EDE0C7B9B7BDD6 /* DropTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DropTests.swift; sourceTree = "<group>"; };
 		C6E7EC070538A9B047A98D8A /* MenuBuilderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBuilderTests.swift; sourceTree = "<group>"; };
+		C8EFDA3F0EB07227F4DBD68D /* MediaToolIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaToolIntents.swift; sourceTree = "<group>"; };
 		CB0F3BD23203BCA7A76D2FAA /* SplitPDFView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitPDFView.swift; sourceTree = "<group>"; };
 		CE7698D8E5EF2108EA67BDD5 /* Clipboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Clipboard.swift; sourceTree = "<group>"; };
 		CEBF023E129FBDEE960549E4 /* MenuBuilder+Tools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MenuBuilder+Tools.swift"; sourceTree = "<group>"; };
@@ -684,6 +686,7 @@
 			isa = PBXGroup;
 			children = (
 				7B95842B20C472272AE86999 /* Intents.swift */,
+				C8EFDA3F0EB07227F4DBD68D /* MediaToolIntents.swift */,
 				509F723EEED63A0C423BFC88 /* ToolIntents.swift */,
 			);
 			path = Intents;
@@ -927,6 +930,7 @@
 				593FA43A6ADB81A57B871A82 /* MediaAssembly.swift in Sources */,
 				5F4DBB35156C491E7BEE6D7C /* MediaConcatBar.swift in Sources */,
 				4E34DC302F6657FC9FC5B762 /* MediaEngine.swift in Sources */,
+				53CEA87A6DC35F76DEAFB5D4 /* MediaToolIntents.swift in Sources */,
 				915605F150B3E02A393603EE /* MediaToolTypes.swift in Sources */,
 				93EA54E3A52A510009A80B32 /* MediaTools.swift in Sources */,
 				87F54790512133CADBF582B3 /* MenuBarController.swift in Sources */,
