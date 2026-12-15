@@ -1,5 +1,4 @@
 import Foundation
-import AVFoundation
 import CoreMedia
 import VideoToolbox
 
@@ -339,70 +338,84 @@ enum VideoDownloader {
 
     // MARK: QuickTime
 
-    /// What a downloaded file needs so that QuickTime plays it: nothing, a new container, or a new encoding.
+    /// What a downloaded file needs so that QuickTime plays it: nothing, a new container, or a new encoding of the
+    /// streams it cannot play.
     enum Compatibility: Equatable { case playable, remux, reencode }
 
-    static func compatibility(of file: URL) async -> Compatibility {
-        let asset = AVURLAsset(url: file)
-        let ext = file.pathExtension.lowercased()
-        let videoTracks = (try? await asset.loadTracks(withMediaType: .video)) ?? []
-        let audioTracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
-        var codecs: [FourCharCode] = []
-        for t in videoTracks + audioTracks {
-            for d in (try? await t.load(.formatDescriptions)) ?? [] { codecs.append(CMFormatDescriptionGetMediaSubType(d)) }
-        }
-        let playableVideo: Set<FourCharCode> = Set([kCMVideoCodecType_H264, kCMVideoCodecType_HEVC, kCMVideoCodecType_HEVCWithAlpha]
-            + (YtDlp.av1Playable ? [kCMVideoCodecType_AV1] : []))
-        let playableAudio: Set<FourCharCode> = [kAudioFormatMPEG4AAC, kAudioFormatMPEG4AAC_HE, kAudioFormatMPEG4AAC_HE_V2,
-                                                kAudioFormatAppleLossless, kAudioFormatMPEGLayer3, kAudioFormatAC3, kAudioFormatEnhancedAC3]
-        let videoOK = videoTracks.isEmpty || codecs.contains(where: playableVideo.contains)
-        let audioOK = audioTracks.isEmpty || codecs.contains(where: playableAudio.contains)
-        if videoTracks.isEmpty && audioTracks.isEmpty { return ["mp4", "m4a", "mov"].contains(ext) ? .playable : .reencode }
-        if videoOK && audioOK {
-            let playable = (try? await asset.load(.isPlayable)) ?? false
-            return playable && ["mp4", "m4a", "mov"].contains(ext) ? .playable : .remux
-        }
-        return .reencode
+    /// Codecs of a file's streams, read by ffprobe (AVFoundation cannot open WebM or MKV). Cover pictures are left out.
+    struct Streams: Equatable {
+        var video: [String]
+        var audio: [String]
     }
 
-    /// Makes `file` playable by QuickTime when it is not (container or codecs), with ffmpeg. Returns the file to keep.
+    static func streams(of file: URL) async -> Streams? {
+        guard let ffprobe = Tool.ffprobe.path,
+              let r = try? await ProcessRunner.run(ffprobe, ["-v", "error", "-show_entries",
+                                                             "stream=codec_type,codec_name:stream_disposition=attached_pic",
+                                                             "-of", "json", file.path], timeout: 120),
+              r.status == 0,
+              let o = try? JSONSerialization.jsonObject(with: r.stdout) as? [String: Any],
+              let list = o["streams"] as? [[String: Any]] else { return nil }
+        var s = Streams(video: [], audio: [])
+        for st in list {
+            let name = (st["codec_name"] as? String ?? "").lowercased()
+            let cover = ((st["disposition"] as? [String: Any])?["attached_pic"] as? NSNumber)?.intValue == 1
+            switch st["codec_type"] as? String {
+            case "video" where !cover: s.video.append(name)
+            case "audio": s.audio.append(name)
+            default: break
+            }
+        }
+        return s
+    }
+
+    static let playableVideoCodecs: Set<String> = ["h264", "hevc"]
+    static let playableAudioCodecs: Set<String> = ["aac", "mp3", "alac", "ac3", "eac3"]
+
+    static func compatibility(_ streams: Streams?, ext: String) -> Compatibility {
+        let mp4Family = ["mp4", "m4a", "mov"].contains(ext.lowercased())
+        guard let streams else { return mp4Family ? .playable : .reencode }   // no ffprobe: trust the container
+        let video = playableVideoCodecs.union(YtDlp.av1Playable ? ["av1"] : [])
+        guard streams.video.allSatisfy(video.contains), streams.audio.allSatisfy(playableAudioCodecs.contains) else { return .reencode }
+        return mp4Family ? .playable : .remux
+    }
+
+    /// Makes `file` playable by QuickTime when it is not (container or codecs), with ffmpeg: streams QuickTime plays
+    /// are copied, the others encoded (HEVC with VideoToolbox, AAC). Returns the file to keep.
     static func ensurePlayable(_ file: URL, onProgress: @escaping @Sendable (Progress) -> Void) async throws -> URL {
-        let need = await compatibility(of: file)
-        guard need != .playable else { return file }
-        guard let ffmpeg = YtDlp.ffmpeg else { return file }
-        let audioOnly = ((try? await AVURLAsset(url: file).loadTracks(withMediaType: .video)) ?? []).isEmpty
+        let info = await streams(of: file)
+        let need = compatibility(info, ext: file.pathExtension)
+        guard need != .playable, let info, let ffmpeg = YtDlp.ffmpeg else { return file }
+        let audioOnly = info.video.isEmpty
         let out = file.deletingPathExtension().appendingPathExtension(audioOnly ? "m4a" : "mp4")
         let temp = file.deletingLastPathComponent().appendingPathComponent(".forma-\(UUID().uuidString).\(out.pathExtension)")
         var args = ["-hide_banner", "-nostdin", "-y", "-i", file.path, "-map", "0:v:0?", "-map", "0:a:0?"]
-        if need == .remux {
-            onProgress(Progress(stage: .converting, fraction: nil, label: "Mise au format QuickTime…"))
-            args += ["-c", "copy", "-tag:v", "hvc1"]
-            // hvc1 is only for HEVC: let ffmpeg keep the right tag otherwise.
-            if !(await isHEVC(file)) { args.removeLast(2) }
-        } else {
-            onProgress(Progress(stage: .converting, fraction: nil, label: "Conversion pour QuickTime…"))
-            args += ["-c:v", "hevc_videotoolbox", "-q:v", "65", "-tag:v", "hvc1", "-c:a", "aac", "-b:a", "192k"]
+        let videoOK = info.video.allSatisfy(playableVideoCodecs.union(YtDlp.av1Playable ? ["av1"] : []).contains)
+        let audioOK = info.audio.allSatisfy(playableAudioCodecs.contains)
+        onProgress(Progress(stage: .converting, fraction: nil, label: need == .remux ? "Mise au format QuickTime…" : "Conversion pour QuickTime…"))
+        if !audioOnly {
+            args += videoOK ? ["-c:v", "copy"] : ["-c:v", "hevc_videotoolbox", "-q:v", "65"]
+            if !videoOK || info.video.first == "hevc" { args += ["-tag:v", "hvc1"] }
         }
+        args += audioOK ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "192k"]
         args += ["-movflags", "+faststart", temp.path]
         let r = try await ProcessRunner.run(ffmpeg, args, timeout: 24 * 3600)
         guard r.status == 0 else {
             try? FileManager.default.removeItem(at: temp)
-            throw DownloadError(failure: .other, detail: "conversion pour QuickTime impossible")
+            let lines = r.stderr.split(whereSeparator: \.isNewline).map(String.init)
+            let last = lines.last { $0.localizedCaseInsensitiveContains("error") && !$0.hasPrefix("Conversion failed") } ?? lines.last ?? ""
+            throw DownloadError(failure: .other, detail: "conversion pour QuickTime impossible (\(last.prefix(160)))")
         }
         let fm = FileManager.default
         var final = out
         if out != file, fm.fileExists(atPath: out.path) {
-            final = out.deletingLastPathComponent().appendingPathComponent(
-                ToolNaming.unique(out.deletingPathExtension().lastPathComponent, ext: out.pathExtension) { fm.fileExists(atPath: out.deletingLastPathComponent().appendingPathComponent($0).path) })
+            let folder = out.deletingLastPathComponent()
+            final = folder.appendingPathComponent(ToolNaming.unique(out.deletingPathExtension().lastPathComponent, ext: out.pathExtension) {
+                fm.fileExists(atPath: folder.appendingPathComponent($0).path)
+            })
         }
         try fm.removeItem(at: file)
         try fm.moveItem(at: temp, to: final)
         return final
-    }
-
-    private static func isHEVC(_ file: URL) async -> Bool {
-        guard let t = try? await AVURLAsset(url: file).loadTracks(withMediaType: .video).first,
-              let d = try? await t.load(.formatDescriptions).first else { return false }
-        return CMFormatDescriptionGetMediaSubType(d) == kCMVideoCodecType_HEVC
     }
 }
