@@ -126,6 +126,16 @@ struct ClipboardSettings: Codable, Equatable, Sendable {
     var showToast = true
     var playSound = false
     var pausedUntil: Date? = nil
+    /// Glass panel at each copy Forma handles: optimizing, then the result (Services/ClipboardOverlay.swift).
+    /// Replaces the bubble when on.
+    var overlay = true
+    /// Seconds before the panel goes away (it waits while the pointer is over it).
+    var overlayDismissSeconds = 5
+    /// Put the optimized image in the clipboard by itself. Off: the panel's Copier button does it.
+    var autoCopy = true
+
+    /// Without the panel there is no Copier button: the result always goes to the clipboard.
+    var copiesResult: Bool { autoCopy || !overlay }
 
     var isPaused: Bool { pausedUntil.map { $0 > Date() } ?? false }
 

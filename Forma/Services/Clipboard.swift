@@ -207,6 +207,9 @@ final class ClipboardOptimizer {
         let stamp = Self.stampFormatter.string(from: Date())
         let input = dir.appendingPathComponent(".incoming-\(UUID().uuidString)").appendingPathExtension(ext == "tiff" ? "png" : ext)
         defer { try? FileManager.default.removeItem(at: input) }
+        // The glass panel (ClipboardOverlay.swift); it leaves quietly if nothing below shows a result.
+        let card = s.overlay ? ClipboardOverlay.shared.begin(app: appName) : nil
+        defer { if let card, card.state == .optimizing { ClipboardOverlay.shared.drop(card) } }
         do {
             if ext == "tiff" { // screenshots arrive as TIFF: store as PNG first
                 guard let rep = NSBitmapImageRep(data: data), let png = rep.representation(using: .png, properties: [:]) else { return }
@@ -217,21 +220,30 @@ final class ClipboardOptimizer {
             let o = try await ClipboardEngine.optimize(file: input, sourceApp: source, settings: s, force: force, baseName: "Image \(stamp)")
             record(ClipboardLogEntry(app: appName, rule: o.rule, status: o.status, reason: o.reason, before: originalBytes, after: o.after, format: o.format?.name))
             guard o.status == .optimized, let out = o.output, let format = o.format else {
-                if force { Toast.show(o.reason ?? "Rien à optimiser", symbol: "checkmark.seal") }
+                if let card, o.status == .noGain { ClipboardOverlay.shared.finish(card, .alreadyOptimal(bytes: originalBytes)) }
+                else if force { Toast.show(o.reason ?? "Rien à optimiser", symbol: "checkmark.seal") }
                 return
             }
-            // The clipboard changed while we were working: never overwrite a newer copy.
-            guard NSPasteboard.general.changeCount == changeCount else { return }
             let saved = Int(((1 - Double(o.after) / Double(max(1, originalBytes))) * 100).rounded())
             let meta = ClipboardStamp(originalHash: copiaHash, originalBytes: originalBytes, bytes: o.after, format: format.name, ext: format.ext,
                                       rule: o.rule, savingsPercent: saved, sourceApp: source, file: out.path)
-            write(out, format: format, stamp: meta, output: s.output)
-            if s.showToast { Toast.show("Presse-papiers optimisé · \(format.name) · \(o.after.formattedBytes) (−\(saved) %)", symbol: "sparkles") }
+            // The clipboard changed while we were working: never overwrite a newer copy (the panel can still copy it).
+            let current = NSPasteboard.general.changeCount == changeCount
+            if current && s.copiesResult { write(out, format: format, stamp: meta, output: s.output) }
+            if let card {
+                ClipboardOverlay.shared.finish(card, .done(before: originalBytes, after: o.after, format: format.name),
+                                               copied: current && s.copiesResult) { [weak self] in
+                    self?.write(out, format: format, stamp: meta, output: s.output)
+                }
+            }
+            guard current else { return }
+            if s.showToast && card == nil { Toast.show("Presse-papiers optimisé · \(format.name) · \(o.after.formattedBytes) (−\(saved) %)", symbol: "sparkles") }
             if s.playSound { NSSound(named: "Tink")?.play() }
             ClipboardEngine.cleanup(retentionDays: s.fileRetentionDays)
         } catch {
             record(ClipboardLogEntry(app: appName, rule: "—", status: .skipped, reason: error.localizedDescription, before: Int64(data.count), after: 0))
-            if force { Toast.show("Échec de l'optimisation : \(error.localizedDescription)", symbol: "exclamationmark.triangle") }
+            if let card { ClipboardOverlay.shared.finish(card, .failed(error.localizedDescription)) }
+            else if force { Toast.show("Échec de l'optimisation : \(error.localizedDescription)", symbol: "exclamationmark.triangle") }
         }
     }
 

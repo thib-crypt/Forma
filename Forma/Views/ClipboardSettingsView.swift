@@ -85,7 +85,7 @@ struct ClipboardSettingsView: View {
                 Picker("Garder les fichiers optimisés", selection: $store.prefs.clipboard.fileRetentionDays) {
                     ForEach([1, 3, 7, 14, 30], id: \.self) { Text("\($0) jour\($0 > 1 ? "s" : "")").tag($0) }
                 }
-                Toggle("Afficher une bulle après chaque optimisation", isOn: $store.prefs.clipboard.showToast)
+                Toggle("Afficher une bulle après chaque optimisation", isOn: $store.prefs.clipboard.showToast).disabled(store.prefs.clipboard.overlay)
                 Toggle("Jouer un son", isOn: $store.prefs.clipboard.playSound)
                 Button("Afficher les fichiers optimisés") { NSWorkspace.shared.open(ClipboardEngine.directory) }
                     .buttonStyle(.link)
@@ -94,6 +94,8 @@ struct ClipboardSettingsView: View {
             } footer: {
                 Text("Les fichiers restent disponibles le temps choisi pour que Copia puisse encore les recoller.")
             }
+
+            ClipboardOverlaySection()
 
             Section {
                 HStack {
