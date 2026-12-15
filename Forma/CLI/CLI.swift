@@ -582,6 +582,8 @@ enum CLI {
                     var d = e.action.rawValue
                     if e.action == .process { d += " \(e.mode.rawValue)" + (e.target.map { " → \($0)" } ?? "") }
                     if let k = e.kinds { d += " [\(k.map(\.rawValue).joined(separator: ","))]" }
+                    if let t = e.tool { d += " \(t.rawValue)" + (e.toolOptions?.jsonData.flatMap { String(data: $0, encoding: .utf8) }.map { " \($0)" } ?? "") }
+                    if e.drop != nil, e.action != .upload { d += " + Drop" }
                     if let p = e.preset { d += " preset=\(p.rawValue)" }
                     print(pad + t + "    · " + d)
                 case .submenu(let t, _, let c):

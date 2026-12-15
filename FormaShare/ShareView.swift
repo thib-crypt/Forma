@@ -17,10 +17,16 @@ struct ShareView: View {
                 if model.sendOnly {
                     dropOptions
                 } else {
-                    if model.recipe == nil { options }
+                    if model.recipe == nil, model.tool == nil { options }
+                    tools
                     recipes
-                    destination
-                    if model.dropAvailable { alsoDrop }
+                    if model.toolRunsInBackground {
+                        destination
+                        if model.dropAvailable { alsoDrop }
+                    } else if let t = model.tool {
+                        Label("« \(t.label) » s'ouvre dans Forma avec ce fichier : ses choix se font à l'écran.", systemImage: "macwindow")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                 }
                 Spacer(minLength: 0)
                 if let e = model.error { Text(e).font(.caption).foregroundStyle(.red) }
@@ -28,7 +34,7 @@ struct ShareView: View {
             }
         }
         .padding(18)
-        .frame(width: 400, height: 520)
+        .frame(width: 400, height: 560)
     }
 
     // MARK: Header
@@ -62,6 +68,7 @@ struct ShareView: View {
             model.sendOnly = v == 3
             if v != 3 { model.mode = v == 0 ? .convert : v == 1 ? .compress : .upscale }
             model.recipe = nil
+            model.select(tool: nil)
         })
     }
 
@@ -76,7 +83,7 @@ struct ShareView: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .disabled(model.recipe != nil && !model.sendOnly)
+        .disabled((model.recipe != nil || model.tool != nil) && !model.sendOnly)
     }
 
     private var dropOptions: some View {
@@ -132,13 +139,45 @@ struct ShareView: View {
                 HStack(spacing: 6) {
                     ForEach(model.recipes) { r in
                         let on = model.recipe == r.id
-                        Button { model.recipe = on ? nil : r.id } label: {
+                        Button { model.recipe = on ? nil : r.id; if !on { model.select(tool: nil) } } label: {
                             Label(r.name, systemImage: r.symbol).font(.system(size: 12, weight: .medium))
                                 .padding(.horizontal, 10).padding(.vertical, 5)
                                 .background(Capsule().fill(on ? Color.accentColor : Color.primary.opacity(0.07)))
                                 .foregroundStyle(on ? Color.white : Color.primary)
                         }
                         .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The tools of the Finder menu for these items (Combiner des PDF, Images en PDF…), with their saved settings.
+    @ViewBuilder
+    private var tools: some View {
+        let choices = model.toolChoices
+        if !choices.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Outils").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                WrapLayout(spacing: 6) {
+                    ForEach(choices) { t in
+                        let on = model.tool == t
+                        Button { model.select(tool: on ? nil : t) } label: {
+                            Label(t.runsInBackground ? t.label : t.label + "…", systemImage: t.symbol).font(.system(size: 12, weight: .medium))
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(Capsule().fill(on ? Color.accentColor : Color.primary.opacity(0.07)))
+                                .foregroundStyle(on ? Color.white : Color.primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                if let t = model.tool, t.runsInBackground {
+                    if !t.menuVariants.isEmpty {
+                        Chips(title: "Réglages", items: [("", "Ceux de l'outil")] + t.menuVariants.indices.map { (String($0), t.menuVariants[$0].title) },
+                              selection: Binding<String?>(get: { model.toolVariant.map(String.init) ?? "" },
+                                                          set: { model.toolVariant = $0.flatMap(Int.init) }))
+                    } else {
+                        Text("Avec les réglages de l'outil dans Forma.").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -164,13 +203,15 @@ struct ShareView: View {
             Button("Annuler") { model.cancel() }.keyboardShortcut(.cancelAction)
             Button(actionTitle) { model.send() }
                 .keyboardShortcut(.defaultAction)
-                .disabled(model.sending || (!model.sendOnly && model.mode == .convert && model.recipe == nil && model.formatChoices.count > 0 && model.target == nil))
+                .disabled(model.sending || (!model.sendOnly && model.mode == .convert && model.recipe == nil && model.tool == nil
+                                            && model.formatChoices.count > 0 && model.target == nil))
         }
     }
 
     private var actionTitle: String {
         if model.sendOnly { return "Envoyer sur Drop" }
         if model.recipe != nil { return "Appliquer" }
+        if let t = model.tool { return t.runsInBackground ? t.label : "Ouvrir dans Forma" }
         return model.mode == .convert ? "Convertir" : model.mode == .compress ? "Compresser" : "Agrandir"
     }
 }
