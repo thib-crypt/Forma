@@ -54,6 +54,7 @@ struct ToolDropZone: View {
         case .splitPDF: "Extrayez des plages de pages, ou un PDF par page. L'original ne change pas."
         case .organizePages: "Réordonnez, pivotez ou supprimez des pages, puis enregistrez un nouveau PDF."
         case .imagesToPDF: "Une page par image, dans l'ordre de la liste, avec un mot de passe si besoin."
+        case .transcribe: "Le texte ou les sous-titres de vos enregistrements, transcrits sur ce Mac.\nRien n'est envoyé en ligne."
         default: ""
         }
     }

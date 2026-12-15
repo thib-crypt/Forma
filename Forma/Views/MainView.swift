@@ -149,6 +149,10 @@ struct ToolPage: View {
                 } bar: {
                     BottomBar()
                 }
+            } else if tool == .transcribe, let store = model.store(for: tool) {
+                TranscribePage(store: store)
+            } else if tool == .videoDownload {
+                VideoDownloadPage()
             } else if let store = model.store(for: tool) {
                 ToolStorePage(store: store)
             } else {

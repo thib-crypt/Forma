@@ -187,6 +187,7 @@ final class AppModel {
             let working = isRunning && runningMode == m
             return (items(for: m).count, working, working ? overallProgress : 0, isPaused)
         }
+        if tool == .videoDownload { return DownloadStore.shared.activity }
         guard let s = store(for: tool) else { return (0, false, 0, false) }
         return (s.items.count, s.isRunning, s.progress, false)
     }

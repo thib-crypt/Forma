@@ -4,7 +4,8 @@ import AppKit
 /// `forma` command-line interface (the app binary itself, symlinked into /usr/local/bin).
 enum CLI {
     static let commands: Set<String> = ["convert", "compress", "upscale", "formats", "tools", "help", "--help", "-h", "--version", "version", "info", "history", "undo", "optimize", "request", "run", "finder", "drop",
-                                          "combine-pdfs", "split-pdf", "organize-pages", "images-to-pdf"]
+                                          "combine-pdfs", "split-pdf", "organize-pages", "images-to-pdf",
+                                          "transcribe", "download"]
 
     static func shouldHandle(_ args: [String]) -> Bool {
         guard args.count > 1 else { return false }
@@ -36,6 +37,7 @@ enum CLI {
         case "finder": return finder(rest)
         case "drop": return drop(rest)
         case let c where toolCommands[c] != nil: return tool(toolCommands[c]!, rest)
+        case "transcribe", "download": return speechWeb(cmd, rest)
         case "info":
             for p in rest {
                 let u = URL(fileURLWithPath: p)
@@ -620,6 +622,8 @@ enum CLI {
       forma images-to-pdf <images…> [--page-size fit|a4|letter|210x297mm] [--quality 40-100] [--password <mdp>]
                                une page par image : « <première image>.pdf »
       Ces commandes acceptent aussi --overwrite, --json et --quiet. Les résultats vont dans l'historique.
+
+    \(speechWebUsage)
 
     RECETTES & INTÉGRATION FINDER
       forma run <recette> <fichiers…> [--json]   applique une recette (forma run --list)

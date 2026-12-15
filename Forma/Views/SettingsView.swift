@@ -582,6 +582,7 @@ struct AudioSettingsView: View {
                 Toggle("Intégrer cover.jpg / folder.jpg du dossier source", isOn: $store.prefs.processing.audio.embedCoverArt)
                 Toggle("Ignorer les fichiers ayant déjà une pochette", isOn: $store.prefs.processing.audio.skipIfArtwork)
             }
+            TranscriptionModelsSection()
         }
         .formStyle(.grouped)
     }

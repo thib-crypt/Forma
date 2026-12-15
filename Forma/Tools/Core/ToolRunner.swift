@@ -40,6 +40,8 @@ enum ToolRunners {
         case .splitPDF: AnyToolRunner(SplitPDFRunner())
         case .organizePages: AnyToolRunner(OrganizePagesRunner())
         case .imagesToPDF: AnyToolRunner(ImagesToPDFRunner())
+        case .transcribe: AnyToolRunner(TranscribeRunner())
+        case .videoDownload: AnyToolRunner(VideoDownloadRunner())
         default: nil
         }
     }
@@ -66,4 +68,12 @@ enum ToolOptionsCoding {
         let merged = base.merging(given) { _, new in new }
         return try JSONDecoder().decode(O.self, from: JSONSerialization.data(withJSONObject: merged))
     }
+}
+
+/// Thrown by a runner for an input it leaves alone without failing (no speech in an audio file…): nothing is written,
+/// and the window shows the reason on the file's row instead of an error.
+struct ToolSkipped: LocalizedError {
+    let reason: String
+    init(_ reason: String) { self.reason = reason }
+    var errorDescription: String? { reason }
 }

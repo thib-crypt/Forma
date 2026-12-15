@@ -16,6 +16,8 @@ final class ToolItem: Identifiable {
     var pageCount: Int?
     /// Image: size in pixels (upright) once read.
     var pixelSize: CGSize?
+    /// Audio or video: length in seconds once read.
+    var duration: Double?
     /// Why the tool will refuse this file (locked PDF, unreadable image…). The run waits until it is removed.
     var problem: String?
     var outputs: [URL] = []
@@ -129,6 +131,7 @@ final class ToolStore {
     /// Reads what the rows show (thumbnail, pages or pixel size) and what would make the tool refuse the file.
     private func inspect(_ item: ToolItem) {
         loadThumbnail(item)
+        if tool == .transcribe { inspectSound(item); return }
         let url = item.url, isPDF = tool.takesPDFOnly
         Task.detached(priority: .userInitiated) {
             if isPDF {
@@ -148,6 +151,18 @@ final class ToolStore {
                     item.pixelSize = size
                     if size == nil { item.problem = "Image illisible" }
                 }
+            }
+        }
+    }
+
+    /// Audio or video: its length, and a problem when it has no sound to work on.
+    private func inspectSound(_ item: ToolItem) {
+        let url = item.url
+        Task.detached(priority: .userInitiated) {
+            let duration = await AudioPCMReader.audioDuration(url)
+            await MainActor.run {
+                item.duration = duration
+                if duration == nil { item.problem = "Aucune piste audio" }
             }
         }
     }
@@ -225,6 +240,9 @@ final class ToolStore {
         case .splitPDF:
             if !PageRanges.isValidSyntax(prefs.tools.splitPDF.pageRange) { return "Plage de pages invalide" }
             if !items.contains(where: { $0.status == .pending || $0.status == .cancelled }) { return "Tout est déjà divisé" }
+        case .transcribe:
+            if prefs.tools.transcribe.model == .highQuality && !TranscriptionModels.shared.isReady { return "Installez d'abord le modèle « Haute qualité »" }
+            if !items.contains(where: { $0.status == .pending || $0.status == .cancelled }) { return "Tout est déjà transcrit" }
         case .organizePages:
             if source?.pageCount == nil { return "Lecture du PDF…" }
             if pages.isEmpty { return "Gardez au moins une page" }
@@ -272,6 +290,8 @@ final class ToolStore {
                     } catch is CancellationError {
                         item.status = .cancelled
                         stopped = true
+                    } catch let skip as ToolSkipped {
+                        item.status = .skipped(skip.reason)
                     } catch {
                         item.status = ctx.isCancelled ? .cancelled : .failed(error.localizedDescription)
                         if ctx.isCancelled { stopped = true }
@@ -327,11 +347,16 @@ final class ToolStore {
             summary = failure
         } else if made.isEmpty {
             failed = failures > 0
-            summary = stopped ? "Arrêté : rien n'a été écrit" : failures > 0 ? "\(failures) échec\(failures > 1 ? "s" : "")" : nil
+            let skipped = items.filter { if case .skipped = $0.status { true } else { false } }.count
+            summary = stopped ? "Arrêté : rien n'a été écrit" : failures > 0 ? "\(failures) échec\(failures > 1 ? "s" : "")"
+                : skipped > 0 ? "Rien n'a été écrit" : nil
         } else {
             failed = false
             let total = made.reduce(Int64(0)) { $0 + $1.fileSize }
-            var parts = [made.count == 1 ? "« \(made[0].lastPathComponent) » créé" : "\(made.count) PDF créés",
+            // "3 PDF créés", "3 SRT créés": the kind of the results, or "fichiers" when they differ.
+            let kinds = Set(made.map { $0.pathExtension.uppercased() })
+            let noun = kinds.count == 1 && !kinds.first!.isEmpty ? kinds.first! : "fichiers"
+            var parts = [made.count == 1 ? "« \(made[0].lastPathComponent) » créé" : "\(made.count) \(noun) créés",
                          total.formattedBytes, AppModel.format(elapsed)]
             if failures > 0 { parts.append("\(failures) échec\(failures > 1 ? "s" : "")") }
             let left = items.filter { $0.status == .cancelled }.count
@@ -363,6 +388,7 @@ final class ToolStore {
             var o = t.imagesToPDF
             o.password = password
             return try? enc.encode(o)
+        case .transcribe: return try? enc.encode(t.transcribe)
         default: return nil
         }
     }

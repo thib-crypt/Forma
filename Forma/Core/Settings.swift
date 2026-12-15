@@ -540,6 +540,8 @@ struct ToolPreferences: Codable, Equatable, Sendable {
     var organizePages = OrganizePagesOptions()
     /// Never holds the password (session only).
     var imagesToPDF = ImagesToPDFOptions()
+    var transcribe = TranscribeOptions()
+    var videoDownload = VideoDownloadOptions()
     /// Tools of the menu bar panel's drop tiles, left to right (2 to 4).
     var menuBarTiles: [ToolID] = ToolPreferences.defaultTiles
 
