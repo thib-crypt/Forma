@@ -19,12 +19,7 @@ extension CLI {
 
     static func imageTool(_ tool: ToolID, _ args: [String]) -> Int32 {
         var rest = args
-        var files: [URL] = []
-        var output: URL?
-        var overwrite = false
-        var json = false
-        var quiet = false
-        var origin: HistoryOrigin = .cli
+        var io = CLIFileOptions()
         var crop = CropOptions()
         var cropMargins = false, cropTrim = false, cropRatio = false, cropAnchor = false
         var cutout = RemoveBackgroundOptions()
@@ -40,16 +35,12 @@ extension CLI {
             if let owner = imageToolOptionOwners.first(where: { $0.value.contains(a) })?.key, owner != tool {
                 return usageError("Option inconnue pour \(tool.label) : \(a)")
             }
+            switch io.parse(a, &rest, allowsPattern: tool.takesNamePattern) {
+            case .consumed: continue
+            case .error(let m): return usageError(m)
+            case .notMine: break
+            }
             switch a {
-            case "-o", "--out", "--output":
-                guard let v = value() else { return usageError("--output attend un dossier.") }
-                output = URL(fileURLWithPath: (v as NSString).expandingTildeInPath, isDirectory: v.hasSuffix("/"))
-            case "--overwrite": overwrite = true
-            case "--json": json = true; quiet = true
-            case "--quiet": quiet = true
-            case "--origin":
-                guard let v = value(), let o = HistoryOrigin(rawValue: v) else { return usageError("Origine inconnue.") }
-                origin = o
             case "-h", "--help": print(imageToolUsage(tool)); return 0
 
             // Rogner
@@ -105,20 +96,22 @@ extension CLI {
                 }
 
             default:
-                if a.hasPrefix("-") { return usageError("Option inconnue : \(a)") }
-                files.append(URL(fileURLWithPath: (a as NSString).expandingTildeInPath))
+                if a.hasPrefix("-") && a != "-" { return usageError("Option inconnue : \(a)") }
+                io.addPath(a)
             }
         }
 
-        if let missing = files.first(where: { !FileManager.default.fileExists(atPath: $0.path) }) {
-            fputs("✗ Introuvable : \(missing.path)\n", stderr); return 4
+        let inputs: [CLIInput]
+        switch checkedInputs(io, usage: imageToolUsage(tool)) {
+        case .success(let list): inputs = list
+        case .failure(let status): return status.code
         }
-        files = Pipeline.expand(files)
+        let files = inputs.map(\.url)
         if let other = files.first(where: { !tool.takes($0) }) {
-            fputs("✗ \(tool.label) ne prend pas « \(other.lastPathComponent) ».\n", stderr); return 5
+            fputs("✗ \(tool.label) ne prend pas « \(other.lastPathComponent) ».\n", stderr); return CLIExitCode.unsupportedFormat.rawValue
         }
         if files.isEmpty { return usageError("Aucun fichier.") }
-        if let o = output, !o.hasDirectoryPath, !o.isDirectory, !o.pathExtension.isEmpty {
+        if let o = io.output, !io.outputIsFolder, !o.pathExtension.isEmpty {
             return usageError("--output doit être un dossier.")
         }
 
@@ -131,7 +124,7 @@ extension CLI {
             options = try? JSONEncoder().encode(crop)
         case .removeBackground: options = try? JSONEncoder().encode(cutout)
         case .vectorize:
-            guard Vectorizer.isAvailable else { fputs("✗ \(Vectorizer.unavailableMessage)\n", stderr); return 1 }
+            guard Vectorizer.isAvailable else { fputs("✗ \(Vectorizer.unavailableMessage)\n", stderr); return CLIExitCode.toolMissing.rawValue }
             options = try? JSONEncoder().encode(vector)
         case .appIcons:
             if !iconTargets.isEmpty {
@@ -143,50 +136,41 @@ extension CLI {
         default: break
         }
 
-        HistoryStore.shared.enabled = PreferencesStore.loadSnapshot().historyEnabled
-        guard let runner = ToolRunners.runner(for: tool), let options else { return 1 }
-        let ctx = ToolContext(tool: tool, origin: origin, outputOverride: output, overwrite: overwrite)
-        let started = Date()
-        let box = ImageCLIResultBox()
-        let sem = DispatchSemaphore(value: 0)
-        let inputs = files
-        Task.detached {
-            do { box.set(.success(try await runner.run(inputs, options: options, context: ctx))) } catch { box.set(.failure(error)) }
-            sem.signal()
-        }
-        sem.wait()
-        let elapsed = Date().timeIntervalSince(started)
-        let skipped = ctx.issues.filter(\.skipped), failed = ctx.issues.filter { !$0.skipped }
-        switch box.result {
-        case .success(let outs)?:
-            if json {
-                printJSON(["tool": tool.rawValue, "inputs": inputs.map(\.path), "seconds": (elapsed * 100).rounded() / 100,
-                           "outputs": outs.map { ["path": $0.path, "size": $0.totalSize] },
-                           "skipped": skipped.map { ["path": $0.input.path, "reason": $0.message] },
-                           "failed": failed.map { ["path": $0.input.path, "error": $0.message] },
-                           "history": ctx.entries.map(\.uuidString)])
-            } else {
-                if !quiet {
-                    for o in outs { print("✓ \(o.path) · \(o.totalSize.formattedBytes)") }
-                    for s in skipped { print("– \(s.input.lastPathComponent) : \(s.message)") }
-                }
-                for f in failed { fputs("✗ \(f.input.lastPathComponent) : \(f.message)\n", stderr) }
-                if !quiet {
-                    var line = "\(tool.label) : \(outs.count) résultat\(outs.count > 1 ? "s" : "")"
-                    if !skipped.isEmpty { line += ", \(skipped.count) ignoré\(skipped.count > 1 ? "s" : "")" }
-                    if !failed.isEmpty { line += ", \(failed.count) échec\(failed.count > 1 ? "s" : "")" }
-                    print(line + " en \(String(format: "%.2f", elapsed)) s")
-                }
-            }
-            return failed.isEmpty ? 0 : 1
-        case .failure(let error)?:
-            if error is CancellationError { fputs("Interrompu.\n", stderr); return 7 }
+        guard let options else { return 1 }
+        let reporter = CLIReporter(command: tool.cliCommand ?? tool.rawValue, options: io)
+        let json = reporter.isJSON, quiet = reporter.mode != .text || io.quiet
+        reporter.start(inputs: files.count)
+        let run = runTool(tool, inputs: inputs, options: options, io: io, reporter: reporter, perFile: true,
+                          optionValues: [String: JSONValue](jsonData: options) ?? [:])
+        let elapsed = run.elapsed
+        let skipped = run.skipped, failed = run.failed, outs = run.outputs
+        if let error = run.error, outs.isEmpty {
+            if error is CancellationError { return finish(run, reporter) }
             if json { printJSON(["tool": tool.rawValue, "error": error.localizedDescription]) }
-            else { fputs("✗ \(error.localizedDescription)\n", stderr) }
-            return 1
-        case nil:
-            return 1
+            else if reporter.isText { fputs("✗ \(error.localizedDescription)\n", stderr) }
+            return finish(run, reporter)
         }
+        if json {
+            printJSON(["tool": tool.rawValue, "inputs": files.map(\.path), "seconds": (elapsed * 100).rounded() / 100,
+                       "outputs": outs.map { ["path": $0.path, "size": $0.totalSize] },
+                       "skipped": skipped.map { ["path": $0.input.path, "reason": $0.message] },
+                       "failed": failed.map { ["path": $0.input.path, "error": $0.message] },
+                       "history": run.entries.map(\.uuidString)])
+        } else if reporter.isText {
+            if !quiet {
+                for o in outs { print("✓ \(o.path) · \(o.totalSize.formattedBytes)") }
+                for s in skipped { print("– \(s.input.lastPathComponent) : \(s.message)") }
+            }
+            for f in failed { fputs("✗ \(f.input.lastPathComponent) : \(f.message)\n", stderr) }
+            if let error = run.error, !(error is CancellationError) { fputs("✗ \(error.localizedDescription)\n", stderr) }
+            if !quiet {
+                var line = "\(tool.label) : \(outs.count) résultat\(outs.count > 1 ? "s" : "")"
+                if !skipped.isEmpty { line += ", \(skipped.count) ignoré\(skipped.count > 1 ? "s" : "")" }
+                if !failed.isEmpty { line += ", \(failed.count) échec\(failed.count > 1 ? "s" : "")" }
+                print(line + " en \(String(format: "%.2f", elapsed)) s")
+            }
+        }
+        return finish(run, reporter)
     }
 
     static func imageToolUsage(_ tool: ToolID) -> String {
@@ -216,11 +200,4 @@ extension CropAnchor {
         default: return nil
         }
     }
-}
-
-private final class ImageCLIResultBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: Result<[URL], Error>?
-    func set(_ r: Result<[URL], Error>) { lock.withLock { value = r } }
-    var result: Result<[URL], Error>? { lock.withLock { value } }
 }

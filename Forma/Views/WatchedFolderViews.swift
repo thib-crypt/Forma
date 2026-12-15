@@ -253,6 +253,7 @@ struct WatchedFolderEditor: View {
                 Toggle("Compresser aussi pendant la conversion", isOn: $folder.settings.compressAfterConvert)
             case .tool(let tool):
                 if tool == .imagesToPDF { imagesToPDFOptions }
+                if [.crop, .transcribe, .vectorize].contains(tool) { WatchedToolOptionsView(tool: tool, options: $folder.settings.toolOptions) }
                 if tool.shape == .assemble {
                     Stepper(value: $folder.settings.batchWindow, in: 2...120, step: 1) {
                         LabeledContent("Regrouper les arrivées espacées de moins de", value: "\(Int(folder.settings.batchWindow)) s")
@@ -275,6 +276,8 @@ struct WatchedFolderEditor: View {
         case .process(.upscale): "Chaque image est agrandie avec les réglages d'Agrandir."
         case .tool(let t) where t.shape == .assemble:
             "Les fichiers arrivés ensemble forment un seul document, dans l'ordre de leurs noms comme dans le Finder. Les autres réglages sont ceux de l'outil « \(t.label) »."
+        case .tool(let t) where !WatchToolOptions.keys(for: t).isEmpty:
+            "Chaque fichier passe par « \(t.label) », avec les réglages de l'outil sauf ceux choisis ici."
         case .tool(let t): "Chaque fichier passe par « \(t.label) », avec les réglages de l'outil."
         }
     }

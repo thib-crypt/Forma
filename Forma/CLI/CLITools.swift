@@ -9,12 +9,7 @@ extension CLI {
 
     static func tool(_ tool: ToolID, _ args: [String]) -> Int32 {
         var rest = args
-        var files: [URL] = []
-        var output: URL?
-        var overwrite = false
-        var json = false
-        var quiet = false
-        var origin: HistoryOrigin = .cli
+        var io = CLIFileOptions()
         var options: [String: Any] = [:]
         var organizeOrder: String?
         var organizeRotation = 0
@@ -23,16 +18,12 @@ extension CLI {
 
         while !rest.isEmpty {
             let a = rest.removeFirst()
+            switch io.parse(a, &rest) {
+            case .consumed: continue
+            case .error(let m): return usageError(m)
+            case .notMine: break
+            }
             switch a {
-            case "-o", "--out", "--output":
-                guard let v = value() else { return usageError("--output attend un fichier ou un dossier.") }
-                output = URL(fileURLWithPath: (v as NSString).expandingTildeInPath, isDirectory: v.hasSuffix("/"))
-            case "--overwrite": overwrite = true
-            case "--json": json = true; quiet = true
-            case "--quiet": quiet = true
-            case "--origin":
-                guard let v = value(), let o = HistoryOrigin(rawValue: v) else { return usageError("Origine inconnue.") }
-                origin = o
             case "--name" where tool != .splitPDF:
                 guard let v = value() else { return usageError("--name attend un nom.") }
                 options["outputName"] = v
@@ -72,17 +63,20 @@ extension CLI {
                 options["password"] = v
             case "-h", "--help": print(toolUsage(tool)); return 0
             default:
-                if a.hasPrefix("-") { return usageError("Option inconnue : \(a)") }
-                files.append(URL(fileURLWithPath: (a as NSString).expandingTildeInPath))
+                if a.hasPrefix("-") && a != "-" { return usageError("Option inconnue : \(a)") }
+                io.addPath(a)
             }
         }
 
-        if let missing = files.first(where: { !FileManager.default.fileExists(atPath: $0.path) }) {
-            fputs("✗ Introuvable : \(missing.path)\n", stderr); return 4
+        let inputs: [CLIInput]
+        switch checkedInputs(io, usage: toolUsage(tool)) {
+        case .success(let list): inputs = list
+        case .failure(let status): return status.code
         }
-        files = Pipeline.expand(files)
+        let files = inputs.map(\.url)
+        let output = io.output
         if let other = files.first(where: { !tool.takes($0) }) {
-            fputs("✗ \(tool.label) ne prend pas « \(other.lastPathComponent) ».\n", stderr); return 5
+            fputs("✗ \(tool.label) ne prend pas « \(other.lastPathComponent) ».\n", stderr); return CLIExitCode.unsupportedFormat.rawValue
         }
         switch tool {
         case .combinePDFs where files.count < 2: return usageError("Il faut au moins deux PDF, dans l'ordre des pages.")
@@ -99,42 +93,31 @@ extension CLI {
                 let ranges = try PageRanges.parse(organizeOrder ?? "1-", pageCount: count)
                 options["pages"] = ranges.flatMap(\.indices).map { ["index": $0, "rotation": organizeRotation] }
             } catch {
-                fputs("✗ \(error.localizedDescription)\n", stderr); return 1
+                fputs("✗ \(error.localizedDescription)\n", stderr); return exitCode(for: error).rawValue
             }
         }
 
-        HistoryStore.shared.enabled = PreferencesStore.loadSnapshot().historyEnabled
-        guard let runner = ToolRunners.runner(for: tool),
-              let optionsJSON = try? JSONSerialization.data(withJSONObject: options) else { return 1 }
-        let ctx = ToolContext(tool: tool, origin: origin, outputOverride: output, overwrite: overwrite)
-        let started = Date()
-        let box = CLIResultBox()
-        let sem = DispatchSemaphore(value: 0)
-        let inputs = files
-        Task.detached {
-            do { box.set(.success(try await runner.run(inputs, options: optionsJSON, context: ctx))) } catch { box.set(.failure(error)) }
-            sem.signal()
-        }
-        sem.wait()
-        let elapsed = Date().timeIntervalSince(started)
-        switch box.result {
-        case .success(let outs)?:
-            if json {
-                printJSON(["tool": tool.rawValue, "inputs": inputs.map(\.path), "seconds": (elapsed * 100).rounded() / 100,
-                           "outputs": outs.map { ["path": $0.path, "size": $0.fileSize] }, "history": ctx.entries.map(\.uuidString)])
-            } else if !quiet {
-                for o in outs { print("✓ \(o.path) · \(o.fileSize.formattedBytes)") }
-                print("\(tool.label) : \(outs.count) fichier\(outs.count > 1 ? "s" : "") en \(String(format: "%.2f", elapsed)) s")
-            }
-            return 0
-        case .failure(let error)?:
-            if error is CancellationError { fputs("Interrompu.\n", stderr); return 7 }
+        guard let optionsJSON = try? JSONSerialization.data(withJSONObject: options) else { return 1 }
+        let reporter = CLIReporter(command: tool.cliCommand ?? tool.rawValue, options: io)
+        let json = reporter.isJSON, quiet = reporter.mode != .text || io.quiet
+        reporter.start(inputs: files.count)
+        let run = runTool(tool, inputs: inputs, options: optionsJSON, io: io, reporter: reporter, perFile: tool == .splitPDF)
+        let outs = run.outputs, elapsed = run.elapsed
+        if let error = run.error, outs.isEmpty {
+            if error is CancellationError { return finish(run, reporter) }
             if json { printJSON(["tool": tool.rawValue, "error": error.localizedDescription]) }
-            else { fputs("✗ \(error.localizedDescription)\n", stderr) }
-            return 1
-        case nil:
-            return 1
+            else if reporter.isText { fputs("✗ \(error.localizedDescription)\n", stderr) }
+            return finish(run, reporter)
         }
+        if json {
+            printJSON(["tool": tool.rawValue, "inputs": files.map(\.path), "seconds": (elapsed * 100).rounded() / 100,
+                       "outputs": outs.map { ["path": $0.path, "size": $0.fileSize] }, "history": run.entries.map(\.uuidString)])
+        } else if !quiet {
+            for o in outs { print("✓ \(o.path) · \(o.fileSize.formattedBytes)") }
+            print("\(tool.label) : \(outs.count) fichier\(outs.count > 1 ? "s" : "") en \(String(format: "%.2f", elapsed)) s")
+        }
+        if reporter.isText, let error = run.error, !(error is CancellationError) { fputs("✗ \(error.localizedDescription)\n", stderr) }
+        return finish(run, reporter)
     }
 
     static func toolUsage(_ tool: ToolID) -> String {
@@ -146,11 +129,4 @@ extension CLI {
         default: ""
         }
     }
-}
-
-private final class CLIResultBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: Result<[URL], Error>?
-    func set(_ r: Result<[URL], Error>) { lock.withLock { value = r } }
-    var result: Result<[URL], Error>? { lock.withLock { value } }
 }

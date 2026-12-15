@@ -46,11 +46,6 @@ enum WatchAction: Hashable, Sendable, Identifiable {
     }
 }
 
-extension ToolID {
-    /// Tools a watched folder can run: those with a runner that work on files (not the pages of one PDF, not links).
-    var isWatchable: Bool { engine == .runner && shape != .pages && shape != .links }
-}
-
 extension WatchedFolder {
     /// The options, with the 1.x behaviour for folders saved before Forma 2.0.
     var settings: WatchedFolderOptions {

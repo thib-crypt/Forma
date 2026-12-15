@@ -9,12 +9,7 @@ extension CLI {
 
     static func media(_ tool: ToolID, _ args: [String]) -> Int32 {
         var rest = args
-        var files: [URL] = []
-        var output: URL?
-        var overwrite = false
-        var json = false
-        var quiet = false
-        var origin: HistoryOrigin = .cli
+        var io = CLIFileOptions()
         var options: [String: Any] = [:]
         var trims: [MediaTrim] = []
         var mockup: URL?
@@ -27,16 +22,12 @@ extension CLI {
 
         while !rest.isEmpty {
             let a = rest.removeFirst()
+            switch io.parse(a, &rest) {
+            case .consumed: continue
+            case .error(let m): return usageError(m)
+            case .notMine: break
+            }
             switch a {
-            case "-o", "--out", "--output":
-                guard let v = value() else { return usageError("--output attend un fichier ou un dossier.") }
-                output = URL(fileURLWithPath: (v as NSString).expandingTildeInPath, isDirectory: v.hasSuffix("/"))
-            case "--overwrite": overwrite = true
-            case "--json": json = true; quiet = true
-            case "--quiet": quiet = true
-            case "--origin":
-                guard let v = value(), let o = HistoryOrigin(rawValue: v) else { return usageError("Origine inconnue.") }
-                origin = o
             case "--name" where tool != .splitChapters:
                 guard let v = value() else { return usageError("--name attend un nom.") }
                 options["outputName"] = v
@@ -152,14 +143,17 @@ extension CLI {
                 trims.append(t)
             case "-h", "--help": print(mediaUsage(tool)); return 0
             default:
-                if a.hasPrefix("-") { return usageError("Option inconnue : \(a)") }
-                files.append(URL(fileURLWithPath: (a as NSString).expandingTildeInPath))
+                if a.hasPrefix("-") && a != "-" { return usageError("Option inconnue : \(a)") }
+                io.addPath(a)
             }
         }
 
-        if let missing = files.first(where: { !FileManager.default.fileExists(atPath: $0.path) }) {
-            fputs("✗ Introuvable : \(missing.path)\n", stderr); return 4
+        let inputs: [CLIInput]
+        switch checkedInputs(io, usage: mediaUsage(tool)) {
+        case .success(let list): inputs = list
+        case .failure(let status): return status.code
         }
+        let output = io.output
         if mockupScreen != nil, mockup == nil { return usageError("--mockup-screen va avec --mockup <image>.") }
         if let mockup {
             if let option = drawnPhoneOption {
@@ -172,9 +166,9 @@ extension CLI {
                 options["mockupScreen"] = ["x": s.x, "y": s.y, "width": s.width, "height": s.height, "cornerRadius": s.cornerRadius]
             }
         }
-        files = Pipeline.expand(files)
+        let files = inputs.map(\.url)
         if let other = files.first(where: { !tool.takes($0) }) {
-            fputs("✗ \(tool.label) ne prend pas « \(other.lastPathComponent) ».\n", stderr); return 5
+            fputs("✗ \(tool.label) ne prend pas « \(other.lastPathComponent) ».\n", stderr); return CLIExitCode.unsupportedFormat.rawValue
         }
         switch tool {
         case .combineVideos where files.count < 2: return usageError("Il faut au moins deux vidéos, dans l'ordre voulu.")
@@ -201,42 +195,64 @@ extension CLI {
         HistoryStore.shared.enabled = PreferencesStore.loadSnapshot().historyEnabled
         guard let runner = ToolRunners.runner(for: tool),
               let optionsJSON = try? JSONSerialization.data(withJSONObject: options) else { return 1 }
-        let ctx = ToolContext(tool: tool, origin: origin, outputOverride: output, overwrite: overwrite)
+        let reporter = CLIReporter(command: tool.cliCommand ?? tool.rawValue, options: io)
+        let json = reporter.isJSON, quiet = reporter.mode != .text || io.quiet
+        reporter.start(inputs: files.count)
+        let batchID = UUID()
         let started = Date()
-        // Découper par chapitres goes file by file: a file without chapters is reported and skipped.
-        let batches = tool == .splitChapters ? files.map { [$0] } : [files]
+        // Découper par chapitres goes file by file: a file without chapters is reported and skipped. A folder given
+        // with -o keeps its tree.
+        let batches: [(inputs: [URL], output: URL?)] = tool == .splitChapters
+            ? inputs.map { ([$0.url], io.outputFolder(for: $0)) } : [(files, output)]
         var outputs: [URL] = []
         var skipped: [String] = []
+        var entries: [UUID] = []
         var failure: Error?
         for batch in batches {
+            let single = batch.inputs.count == 1 ? batch.inputs[0] : nil
+            let ctx = ToolContext(tool: tool, origin: io.origin, batch: batchID, outputOverride: batch.output, overwrite: io.overwrite,
+                                  progress: { f in reporter.progress(single, f) })
+            ctx.observer = { event in
+                if case .recorded(let ins, let outs) = event {
+                    reporter.done(ins.count == 1 ? ins[0] : nil, outputs: outs,
+                                  extra: ins.count > 1 ? ["inputs": .array(ins.map { .string($0.path) })] : [:])
+                }
+            }
             let box = MediaCLIResultBox()
             let sem = DispatchSemaphore(value: 0)
+            let urls = batch.inputs
             Task.detached {
-                do { box.set(.success(try await runner.run(batch, options: optionsJSON, context: ctx))) } catch { box.set(.failure(error)) }
+                do { box.set(.success(try await runner.run(urls, options: optionsJSON, context: ctx))) } catch { box.set(.failure(error)) }
                 sem.signal()
             }
             sem.wait()
+            entries += ctx.entries
             switch box.result {
             case .success(let outs)?: outputs += outs
             case .failure(let e as MediaToolError)?:
-                skipped.append(batch[0].path)
+                skipped.append(batch.inputs[0].path)
+                reporter.skipped(batch.inputs[0], e.localizedDescription)
                 if !quiet { fputs("⚠︎ \(e.localizedDescription) Ignoré.\n", stderr) }
             case .failure(let e)?:
                 failure = e
+                if !(e is CancellationError) { reporter.failed(single, e) }
             case nil: return 1
             }
             if failure is CancellationError { break }
             if failure != nil, tool != .splitChapters { break }
         }
         let elapsed = Date().timeIntervalSince(started)
-        if failure is CancellationError { fputs("Interrompu.\n", stderr); return 7 }
+        if failure is CancellationError {
+            if reporter.isText { fputs("Interrompu.\n", stderr) }
+            return reporter.finish(.cancelled)
+        }
         if json {
             var result: [String: Any] = ["tool": tool.rawValue, "inputs": files.map(\.path), "seconds": (elapsed * 100).rounded() / 100,
-                                         "outputs": outputs.map { ["path": $0.path, "size": $0.fileSize] }, "history": ctx.entries.map(\.uuidString)]
+                                         "outputs": outputs.map { ["path": $0.path, "size": $0.fileSize] }, "history": entries.map(\.uuidString)]
             if !skipped.isEmpty { result["skipped"] = skipped }
             if let failure { result["error"] = failure.localizedDescription }
             printJSON(result)
-        } else {
+        } else if reporter.isText {
             if let failure { fputs("✗ \(failure.localizedDescription)\n", stderr) }
             if !quiet {
                 for o in outputs { print("✓ \(o.path) · \(o.fileSize.formattedBytes)") }
@@ -245,7 +261,9 @@ extension CLI {
                 }
             }
         }
-        return outputs.isEmpty || failure != nil ? 1 : 0
+        // Nothing made because no file had chapters: the input does not suit the tool.
+        if outputs.isEmpty, failure == nil, !skipped.isEmpty { return reporter.finish(.unsupportedFormat) }
+        return reporter.finish()
     }
 
     private static func parseNumber(_ s: String) -> Double? { Double(s.replacingOccurrences(of: ",", with: ".")) }
