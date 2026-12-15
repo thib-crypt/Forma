@@ -44,15 +44,16 @@ final class RowSubtitleActions {
 
     // MARK: Rows
 
-    /// What « Transcrire et incruster » needs to know about a row of Convertir.
-    func row(_ item: FileItem) -> TranscribeAndBurn.Row<FileItem.ID> {
+    /// What « Transcrire et incruster » needs to know about a row of Convertir. Looking for a sidecar file reads the
+    /// disk: only the action itself asks for it (`withSubtitles`), not the menus that count the rows.
+    func row(_ item: FileItem, withSubtitles: Bool = false) -> TranscribeAndBurn.Row<FileItem.ID> {
         let snapshot = prefs.processing
         let target = item.overrideFormat ?? snapshot.target(for: item.url, kind: item.kind, mode: .convert)
         let outputIsVideo: Bool = if let target, target.kind == .video, case .video = target.writer { true } else { false }
         return TranscribeAndBurn.Row(id: item.id, isVideo: item.kind == .video, outputIsVideo: outputIsVideo,
                                      isWaiting: item.status == .pending || item.status == .cancelled,
                                      isTranscribing: item.subtitleJob?.isActive == true,
-                                     hasSubtitles: item.kind == .video && sidecarOrAttached(item) != nil)
+                                     hasSubtitles: withSubtitles && item.kind == .video && sidecarOrAttached(item) != nil)
     }
 
     /// Why the action is off for this row, nil when it can run.
@@ -60,7 +61,7 @@ final class RowSubtitleActions {
 
     /// The rows of `items` the action would take.
     func eligible(_ items: [FileItem]) -> [FileItem] {
-        let ids = Set(TranscribeAndBurn.eligible(items.map(row)))
+        let ids = Set(TranscribeAndBurn.eligible(items.map { row($0) }))
         return items.filter { ids.contains($0.id) }
     }
 
@@ -76,7 +77,7 @@ final class RowSubtitleActions {
     /// Transcribes the eligible videos of `items` one after the other, then attaches each SRT, burned in. Asks first
     /// when « Haute qualité » cannot run, and before replacing subtitles a video already has.
     func transcribeAndBurn(_ items: [FileItem]) {
-        let rows = items.map(row)
+        let rows = items.map { row($0, withSubtitles: true) }
         let ids = TranscribeAndBurn.eligible(rows)
         var targets = items.filter { ids.contains($0.id) }
         guard !targets.isEmpty else {
