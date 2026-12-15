@@ -62,6 +62,7 @@ struct ToolDropZone: View {
         case .removeBackground: "Le sujet est détouré sur ce Mac par Vision, sur fond transparent."
         case .vectorize: "Chaque image devient un SVG net à toutes les tailles : logo, photo ou noir et blanc."
         case .appIcons: "Une icône macOS (.icns), Windows (.ico) et iOS (AppIcon.appiconset) à partir d'une seule image."
+        case .transcribe: "Le texte ou les sous-titres de vos enregistrements, transcrits sur ce Mac.\nRien n'est envoyé en ligne."
         default: ""
         }
     }

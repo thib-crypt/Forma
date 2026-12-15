@@ -7,7 +7,7 @@ enum CLI {
                                           "combine-pdfs", "split-pdf", "organize-pages", "images-to-pdf",
                                           "watch", "presets", "completion",
                                           "combine-videos", "merge-audio", "split-chapters", "slideshow",
-                                          "estimate"]
+                                          "estimate", "transcribe", "download"]
 
     static func shouldHandle(_ args: [String]) -> Bool {
         guard args.count > 1 else { return false }
@@ -47,6 +47,7 @@ enum CLI {
         case let c where toolCommands[c] != nil: return tool(toolCommands[c]!, rest)
         case let c where mediaCommands[c] != nil: return media(mediaCommands[c]!, rest)
         case let c where imageToolCommands[c] != nil: return imageTool(imageToolCommands[c]!, rest)
+        case "transcribe", "download": return speechWeb(cmd, rest)
         case "info":
             for p in rest {
                 let u = URL(fileURLWithPath: p)
@@ -687,6 +688,7 @@ enum CLI {
       forma app-icons <image> [--macos] [--windows] [--ios] [--shape none|continuous] [-o <dossier>]
                                dossier « <nom> (icônes d'app) » : AppIcon.icns, AppIcon.ico, AppIcon.appiconset
       Ces commandes acceptent aussi --overwrite, --json et --quiet. Les résultats vont dans l'historique.
+    \(speechWebUsage)
 
     RECETTES & INTÉGRATION FINDER
       forma run <recette> <fichiers…> [--json]   applique une recette (forma run --list)

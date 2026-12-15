@@ -1,0 +1,380 @@
+import Foundation
+import AVFoundation
+import CoreMedia
+import NaturalLanguage
+import Speech
+
+// « Transcrire »: the audio of a file (audio or video, read by AVFoundation) → timed words. Two backends:
+// - « Rapide »: Apple's SpeechAnalyzer / SpeechTranscriber (macOS 26), language models managed by the system
+//   (AssetInventory). No language detection there: « Automatique » transcribes a short trial in the system's language
+//   and in English, checks the text with NLLanguageRecognizer, and switches if needed.
+// - « Haute qualité »: whisper.cpp (WhisperEngine.swift), the model downloaded once (TranscriptionModels.swift).
+// Compiles on its own with swiftc (with Forma/Shared) for measurements.
+
+enum TranscriptionError: LocalizedError, Equatable {
+    case noAudio(String)
+    case unreadable(String, String)
+    case unsupportedLanguage(String)
+    case languageNotDetected
+    case modelInstallFailed(String)
+    case whisperMissing
+    case modelMissing
+    case whisperFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .noAudio(let name): "« \(name) » n'a pas de piste audio."
+        case .unreadable(let name, let detail): "Impossible de lire le son de « \(name) »\(detail.isEmpty ? "" : " : \(detail)")."
+        case .unsupportedLanguage(let code):
+            "« Rapide » ne connaît pas le \(TranscriptionLanguages.name(code).lowercased()). Passez en « Haute qualité » (99 langues)."
+        case .languageNotDetected:
+            "Langue non reconnue parmi celles de « Rapide ». Choisissez la langue dans les options, ou passez en « Haute qualité »."
+        case .modelInstallFailed(let detail): "Le modèle de langue d'Apple n'a pas pu s'installer : \(detail)"
+        case .whisperMissing: "whisper-cli n'est pas installé. Dans le Terminal : brew install whisper-cpp"
+        case .modelMissing: "Le modèle « Haute qualité » n'est pas sur ce Mac. Téléchargez-le depuis l'outil Transcrire."
+        case .whisperFailed(let detail): "La transcription s'est arrêtée sur une erreur : \(detail)"
+        }
+    }
+}
+
+/// What a transcription gives: words with their times, the language used, and how many words « Noms et termes »
+/// corrected.
+struct TranscriptionResult: Sendable {
+    var words: [CaptionWord]
+    var language: String
+    var duration: Double
+    var corrections = 0
+    var hasSpeech: Bool { CaptionWriter.hasSpeech(words) }
+}
+
+// MARK: - Audio
+
+/// Reads the first audio track of an audio or video file as PCM, buffer by buffer (pull: nothing is read ahead of the
+/// consumer), in the format asked for.
+final class AudioPCMReader: @unchecked Sendable {
+    let duration: Double
+    private let reader: AVAssetReader
+    private let output: AVAssetReaderTrackOutput
+    private let format: AVAudioFormat
+    private let lock = NSLock()
+    private var finished = false
+    private(set) var position: Double = 0
+    var shouldStop: @Sendable () -> Bool = { false }
+
+    init(url: URL, format: AVAudioFormat, range: CMTimeRange? = nil) async throws {
+        let asset = AVURLAsset(url: url)
+        let name = url.lastPathComponent
+        let tracks: [AVAssetTrack]
+        do { tracks = try await asset.loadTracks(withMediaType: .audio) } catch {
+            throw TranscriptionError.unreadable(name, error.localizedDescription)
+        }
+        guard let track = tracks.first else { throw TranscriptionError.noAudio(name) }
+        duration = (try? await asset.load(.duration).seconds).flatMap { $0.isFinite ? $0 : nil } ?? 0
+        do { reader = try AVAssetReader(asset: asset) } catch {
+            throw TranscriptionError.unreadable(name, error.localizedDescription)
+        }
+        let isFloat = format.commonFormat == .pcmFormatFloat32
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: format.sampleRate,
+            AVNumberOfChannelsKey: format.channelCount,
+            AVLinearPCMBitDepthKey: isFloat ? 32 : 16,
+            AVLinearPCMIsFloatKey: isFloat,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: !format.isInterleaved && format.channelCount > 1,
+        ]
+        output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+        output.alwaysCopiesSampleData = false
+        reader.add(output)
+        if let range { reader.timeRange = range }
+        self.format = format
+        guard reader.startReading() else {
+            throw TranscriptionError.unreadable(name, reader.error?.localizedDescription ?? "")
+        }
+    }
+
+    /// The next buffer and its time in the file, or nil at the end (or once `shouldStop`).
+    func next() -> (buffer: AVAudioPCMBuffer, start: CMTime)? {
+        lock.lock(); defer { lock.unlock() }
+        guard !finished else { return nil }
+        while true {
+            if shouldStop() { finish(); return nil }
+            guard let sample = output.copyNextSampleBuffer() else { finish(); return nil }
+            let frames = AVAudioFrameCount(CMSampleBufferGetNumSamples(sample))
+            guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { continue }
+            buffer.frameLength = frames
+            let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(frames),
+                                                                      into: buffer.mutableAudioBufferList)
+            guard status == noErr else { continue }
+            let start = CMSampleBufferGetPresentationTimeStamp(sample)
+            position = start.seconds + Double(frames) / format.sampleRate
+            return (buffer, start)
+        }
+    }
+
+    private func finish() {
+        finished = true
+        if reader.status == .reading { reader.cancelReading() }
+    }
+
+    func cancel() { lock.withLock { finish() } }
+
+    /// Duration of the audio track of `url` (nil when there is none).
+    static func audioDuration(_ url: URL) async -> Double? {
+        let asset = AVURLAsset(url: url)
+        guard let tracks = try? await asset.loadTracks(withMediaType: .audio), !tracks.isEmpty else { return nil }
+        let d = (try? await asset.load(.duration).seconds) ?? 0
+        return d.isFinite ? d : 0
+    }
+
+    /// Writes the audio of `url` as a 16 kHz mono 16-bit WAV (what whisper.cpp reads).
+    static func writeWhisperWAV(from url: URL, to wav: URL, progress: @escaping @Sendable (Double) -> Void,
+                                shouldStop: @escaping @Sendable () -> Bool) async throws -> Double {
+        let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
+        let reader = try await AudioPCMReader(url: url, format: format)
+        reader.shouldStop = shouldStop
+        let file = try AVAudioFile(forWriting: wav, settings: format.settings, commonFormat: .pcmFormatInt16, interleaved: true)
+        while let (buffer, _) = reader.next() {
+            try file.write(from: buffer)
+            if reader.duration > 0 { progress(min(1, reader.position / reader.duration)) }
+        }
+        if shouldStop() { throw CancellationError() }
+        return reader.duration
+    }
+}
+
+// MARK: - « Rapide »: Apple's SpeechTranscriber
+
+enum AppleTranscriber {
+    /// Language codes Apple's transcriber covers on this Mac ("fr", "en", "de"…).
+    static func supportedLanguages() async -> Set<String> {
+        Set(await SpeechTranscriber.supportedLocales.compactMap { $0.language.languageCode?.identifier })
+    }
+
+    /// Language codes whose model is already on this Mac.
+    static func installedLanguages() async -> [String] {
+        var seen = Set<String>()
+        return await SpeechTranscriber.installedLocales.compactMap { $0.language.languageCode?.identifier }
+            .filter { seen.insert($0).inserted }.sorted()
+    }
+
+    /// The transcriber's locale for a language code, preferring the Mac's own region ("fr" → fr-FR here, fr-CA in
+    /// Québec). nil when the language is not covered.
+    static func locale(for code: String) async -> Locale? {
+        let region = Locale.current.region?.identifier
+        let preferred = Locale.preferredLanguages.compactMap { Locale(identifier: $0) }
+            .first { $0.language.languageCode?.identifier == code }
+        for candidate in [preferred, region.map { Locale(identifier: "\(code)_\($0)") }, Locale(identifier: code)].compactMap({ $0 }) {
+            if let l = await SpeechTranscriber.supportedLocale(equivalentTo: candidate) { return l }
+        }
+        return await SpeechTranscriber.supportedLocales.first { $0.language.languageCode?.identifier == code }
+    }
+
+    /// Installs the language model if the system does not have it yet (a one-time download by macOS).
+    static func ensureAssets(_ module: SpeechTranscriber, progress: (@Sendable (Double) -> Void)?) async throws {
+        do {
+            guard let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) else { return }
+            let watcher = Task {
+                while !Task.isCancelled {
+                    progress?(request.progress.fractionCompleted)
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+            }
+            defer { watcher.cancel() }
+            try await request.downloadAndInstall()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw TranscriptionError.modelInstallFailed(error.localizedDescription)
+        }
+    }
+
+    struct Phase: Sendable {
+        /// "Installation du modèle de langue…", "Détection de la langue…", "Transcription…"
+        var label: String
+        var fraction: Double
+    }
+
+    /// Transcribes the audio of `url`. `language`: a code or `auto`.
+    static func transcribe(_ url: URL, language: String, onPhase: @escaping @Sendable (Phase) -> Void = { _ in },
+                           shouldStop: @escaping @Sendable () -> Bool = { false }) async throws -> TranscriptionResult {
+        let locale: Locale
+        if language == TranscriptionLanguages.auto {
+            onPhase(Phase(label: "Détection de la langue…", fraction: 0))
+            locale = try await detectLocale(url, onPhase: onPhase, shouldStop: shouldStop)
+        } else {
+            guard let l = await self.locale(for: language) else { throw TranscriptionError.unsupportedLanguage(language) }
+            locale = l
+        }
+        let code = locale.language.languageCode?.identifier ?? language
+        let run = try await analyze(url, locale: locale, range: nil, confidence: false, onPhase: onPhase, shouldStop: shouldStop)
+        return TranscriptionResult(words: run.words, language: code, duration: run.duration)
+    }
+
+    struct Run: Sendable {
+        var words: [CaptionWord]
+        var duration: Double
+        var confidence: Double
+        var text: String { words.map(\.text).joined() }
+    }
+
+    /// One pass of the analyzer over the file (or `range` of it).
+    static func analyze(_ url: URL, locale: Locale, range: CMTimeRange?, confidence: Bool,
+                        onPhase: @escaping @Sendable (Phase) -> Void, shouldStop: @escaping @Sendable () -> Bool) async throws -> Run {
+        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [],
+                                            attributeOptions: confidence ? [.audioTimeRange, .transcriptionConfidence] : [.audioTimeRange])
+        if range == nil {
+            try await ensureAssets(transcriber) { onPhase(Phase(label: "Installation du modèle de langue…", fraction: $0)) }
+        } else {
+            try await ensureAssets(transcriber, progress: nil)
+        }
+        if shouldStop() { throw CancellationError() }
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+            throw TranscriptionError.modelInstallFailed("aucun format audio compatible")
+        }
+        let reader = try await AudioPCMReader(url: url, format: format, range: range)
+        reader.shouldStop = shouldStop
+        let total = range.map { $0.duration.seconds } ?? reader.duration
+        let analyzer = SpeechAnalyzer(modules: [transcriber], options: .init(priority: .userInitiated, modelRetention: .whileInUse))
+
+        let collector = Task { () throws -> (fragments: [(String, Double?, Double?)], confidence: Double) in
+            var fragments: [(String, Double?, Double?)] = []
+            var weighted = 0.0, weight = 0.0
+            for try await result in transcriber.results where result.isFinal {
+                let text = result.text
+                for run in text.runs {
+                    let s = String(text[run.range].characters)
+                    if let r = run.audioTimeRange {
+                        fragments.append((s, r.start.seconds, r.end.seconds))
+                    } else {
+                        fragments.append((s, nil, nil))
+                    }
+                    if confidence, let c = run.transcriptionConfidence {
+                        let w = Double(s.trimmingCharacters(in: .whitespaces).count)
+                        weighted += c * w
+                        weight += w
+                    }
+                }
+                if range == nil, total > 0 {
+                    onPhase(Phase(label: "Transcription…", fraction: min(0.99, result.range.end.seconds / total)))
+                }
+            }
+            return (fragments, weight > 0 ? weighted / weight : 0)
+        }
+
+        let input = AsyncStream<AnalyzerInput> {
+            guard let (buffer, start) = reader.next() else { return nil }
+            return AnalyzerInput(buffer: buffer, bufferStartTime: start)
+        }
+        do {
+            let last = try await analyzer.analyzeSequence(input)
+            if shouldStop() {
+                await analyzer.cancelAndFinishNow()
+                collector.cancel()
+                throw CancellationError()
+            }
+            if let last { try await analyzer.finalizeAndFinish(through: last) } else { await analyzer.cancelAndFinishNow() }
+        } catch {
+            reader.cancel()
+            await analyzer.cancelAndFinishNow()
+            collector.cancel()
+            if shouldStop() || error is CancellationError { throw CancellationError() }
+            throw TranscriptionError.unreadable(url.lastPathComponent, error.localizedDescription)
+        }
+        let collected = try await collector.value
+        let words = CaptionSegmenter.words(from: collected.fragments.map { (text: $0.0, start: $0.1, end: $0.2) })
+        return Run(words: words, duration: reader.duration, confidence: collected.confidence)
+    }
+
+    // MARK: Language
+
+    /// « Automatique »: 20 s of the file (taken a little after the start, past any jingle) transcribed in the Mac's
+    /// language and in English; the text of each is checked with NLLanguageRecognizer. The language that both reads
+    /// as itself and has the higher recognition confidence wins; a third language that the text clearly is gets one
+    /// trial of its own.
+    static func detectLocale(_ url: URL, onPhase: @escaping @Sendable (Phase) -> Void,
+                             shouldStop: @escaping @Sendable () -> Bool) async throws -> Locale {
+        guard let duration = await AudioPCMReader.audioDuration(url) else { throw TranscriptionError.noAudio(url.lastPathComponent) }
+        let supported = await supportedLanguages()
+        let system = Locale.preferredLanguages.first.flatMap { Locale(identifier: $0).language.languageCode?.identifier } ?? "en"
+        var candidates = [system, "en"].filter { supported.contains($0) }
+        candidates = candidates.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+        guard !candidates.isEmpty else { throw TranscriptionError.languageNotDetected }
+
+        let windows = trialWindows(duration: duration)
+        var trials: [String: Trial] = [:]
+        func trial(_ code: String) async throws -> Trial? {
+            if let t = trials[code] { return t }
+            guard let locale = await locale(for: code) else { return nil }
+            var best: Trial?
+            for w in windows {
+                if shouldStop() { throw CancellationError() }
+                let run = try await analyze(url, locale: locale, range: w, confidence: true, onPhase: { _ in }, shouldStop: shouldStop)
+                let t = Trial(code: code, locale: locale, text: run.text, confidence: run.confidence)
+                best = t
+                if t.wordCount >= 8 { break }   // enough to judge; otherwise try the next window
+            }
+            trials[code] = best
+            return best
+        }
+
+        for code in candidates { _ = try await trial(code) }
+        // A third language the text clearly is (Spanish heard by the French model still reads as Spanish).
+        let others = Set(trials.values.compactMap { t -> String? in
+            guard let (lang, p) = t.dominant, p >= 0.6, lang != t.code, supported.contains(lang) else { return nil }
+            return lang
+        }).subtracting(trials.keys)
+        for code in others { _ = try await trial(code) }
+
+        if trials.values.allSatisfy({ $0.wordCount == 0 }) {
+            // Nothing heard in the trial windows: the full pass will tell whether there is speech at all.
+            return trials[candidates[0]]!.locale
+        }
+        let agreeing = trials.values.filter { $0.agrees }
+        if let best = agreeing.max(by: { $0.confidence < $1.confidence }), best.confidence >= 0.3 {
+            return best.locale
+        }
+        throw TranscriptionError.languageNotDetected
+    }
+
+    struct Trial: Sendable {
+        var code: String
+        var locale: Locale
+        var text: String
+        var confidence: Double
+        var wordCount: Int { text.split(separator: " ").count }
+        var dominant: (String, Double)? {
+            let r = NLLanguageRecognizer()
+            r.processString(text)
+            guard let (lang, p) = r.languageHypotheses(withMaximum: 1).first else { return nil }
+            return (lang.rawValue.split(separator: "-").first.map(String.init) ?? lang.rawValue, p)
+        }
+        /// The text reads as the language it was transcribed in.
+        var agrees: Bool {
+            guard let (lang, p) = dominant else { return false }
+            return lang == code && p >= 0.5
+        }
+    }
+
+    /// Where to listen for the trial: 20 s starting at 10 % of the file (at most 1 min in), then the next 20 s.
+    static func trialWindows(duration: Double) -> [CMTimeRange] {
+        guard duration > 25 else { return [CMTimeRange(start: .zero, duration: CMTime(seconds: max(1, duration), preferredTimescale: 600))] }
+        let start = min(60, duration * 0.1)
+        return [start, start + 20].filter { $0 < duration - 5 }.map {
+            CMTimeRange(start: CMTime(seconds: $0, preferredTimescale: 600), duration: CMTime(seconds: min(20, duration - $0), preferredTimescale: 600))
+        }
+    }
+
+    // MARK: Noms et termes
+
+    /// The correction pass of « Noms et termes », with the language's own words left alone (word embeddings of
+    /// NaturalLanguage, available offline for the main languages).
+    static func correctTerms(_ words: [CaptionWord], terms: [String], language: String) -> TermCorrector.Result {
+        guard !terms.isEmpty else { return TermCorrector.Result(words: words, replacements: 0) }
+        let embedding = NLEmbedding.wordEmbedding(for: NLLanguage(rawValue: language))
+        return TermCorrector.correct(words, terms: terms) { word in
+            guard let embedding else { return false }
+            return embedding.contains(word)
+        }
+    }
+}

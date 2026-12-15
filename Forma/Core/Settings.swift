@@ -308,6 +308,7 @@ struct VideoSettings: Codable, Equatable, Sendable {
     var trimEnd: Double? = nil
     var burnSubtitles = false                 // otherwise soft-mux when container allows
     var autoAttachSubtitles = true            // pick up foo.srt/foo.vtt next to foo.mp4
+    var subtitleStyle = SubtitleStyle()       // burned-in SRT/VTT: size, colour, position
     var gifFPS: Int = 15
     var gifWidth: Int = 640
     var gifColors: Int = 256
@@ -630,6 +631,8 @@ struct ToolPreferences: Codable, Equatable, Sendable {
     /// Agrandir: factor of the window's tool, the CLI's default and Shortcuts' choice. The Finder menu, Services,
     /// recipes and watched folders keep ×2 (`ProcessingSnapshot.upscaleFactor` stays nil there).
     var upscaleFactor = 4
+    var transcribe = TranscribeOptions()
+    var videoDownload = VideoDownloadOptions()
     /// Tools of the menu bar panel's drop tiles, left to right (2 to 4).
     var menuBarTiles: [ToolID] = ToolPreferences.defaultTiles
 

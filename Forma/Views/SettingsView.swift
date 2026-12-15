@@ -512,6 +512,7 @@ struct VideoSettingsView: View {
                 Toggle("Joindre les sous-titres .srt / .vtt du même nom", isOn: $store.prefs.processing.video.autoAttachSubtitles)
                 Toggle("Incruster les sous-titres dans l'image", isOn: $store.prefs.processing.video.burnSubtitles)
             }
+            SubtitleStyleSection()
             Section("GIF / WebP / APNG animés") {
                 Stepper("\(v.gifFPS) images/s", value: $store.prefs.processing.video.gifFPS, in: 5...50)
                 Stepper("Largeur max \(v.gifWidth) px", value: $store.prefs.processing.video.gifWidth, in: 120...1920, step: 40)
@@ -561,6 +562,7 @@ struct AudioSettingsView: View {
                 Text("AAC offre la meilleure compatibilité. FLAC est sans perte (fichiers plus gros).").font(.caption).foregroundStyle(.secondary)
             }
             CoverArtSection()
+            TranscriptionModelsSection()
         }
         .formStyle(.grouped)
     }

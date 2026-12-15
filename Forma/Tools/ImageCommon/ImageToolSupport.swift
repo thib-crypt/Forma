@@ -94,14 +94,14 @@ extension ToolID {
     var takesOneFile: Bool { self == .appIcons }
 
     /// "12 PDF créés", "12 images créées"… for the summary of a run that made several files.
-    func createdSummary(_ n: Int) -> String {
+    /// Nil: the caller names the results by their kind ("3 PDF créés", "3 SRT créés").
+    func createdSummary(_ n: Int) -> String? {
         switch self {
         case .crop: "\(n) fichiers rognés"
         case .removeBackground: "\(n) images détourées"
         case .vectorize: "\(n) SVG créés"
         case .appIcons: "\(n) jeux d'icônes créés"
-        case .combineVideos, .slideshow, .mergeAudio, .splitChapters: "\(n) fichiers créés"
-        default: "\(n) PDF créés"
+        default: nil
         }
     }
 }

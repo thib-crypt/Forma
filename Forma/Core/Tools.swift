@@ -4,6 +4,7 @@ import Foundation
 /// these binaries only cover formats macOS can't write on its own.
 enum Tool: String, CaseIterable, Sendable {
     case magick, ffmpeg, ffprobe, gs, cwebp, gif2webp, cjxl, mozjpeg, pngquant, oxipng, gifsicle, pandoc, soffice
+    case whisper = "whisper-cli"
 
     var label: String {
         switch self {
@@ -20,6 +21,7 @@ enum Tool: String, CaseIterable, Sendable {
         case .gifsicle: "gifsicle"
         case .pandoc: "Pandoc"
         case .soffice: "LibreOffice"
+        case .whisper: "whisper.cpp"
         }
     }
     var purpose: String {
@@ -37,6 +39,7 @@ enum Tool: String, CaseIterable, Sendable {
         case .gifsicle: "GIF optimisés"
         case .pandoc: "Word, Markdown, EPUB, LaTeX…"
         case .soffice: "Mise en page Office fidèle, Excel, PowerPoint"
+        case .whisper: "Transcription « Haute qualité »"
         }
     }
     var brewFormula: String {
@@ -48,6 +51,7 @@ enum Tool: String, CaseIterable, Sendable {
         case .cjxl: "jpeg-xl"
         case .mozjpeg: "mozjpeg"
         case .soffice: "--cask libreoffice"
+        case .whisper: "whisper-cpp"
         default: rawValue
         }
     }

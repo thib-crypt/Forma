@@ -182,6 +182,7 @@ enum ToolID: String, CaseIterable, Codable, Identifiable, Sendable {
         case .combinePDFs, .splitPDF, .organizePages, .imagesToPDF: .runner
         case .combineVideos, .slideshow, .mergeAudio, .splitChapters: .runner
         case .crop, .removeBackground, .vectorize, .appIcons: .runner
+        case .transcribe, .videoDownload: .runner
         default: nil
         }
     }

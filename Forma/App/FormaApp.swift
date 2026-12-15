@@ -110,6 +110,7 @@ enum AddPanel {
     /// Open panel for the given tool (the one open in the main window by default).
     @MainActor static func present(tool: ToolID? = nil) {
         let tool = tool ?? AppModel.shared.tool
+        if tool == .videoDownload { DownloadStore.shared.showAddLinks = true; return }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = true
@@ -133,6 +134,7 @@ enum AddPanel {
             panel.allowsMultipleSelection = false
             panel.canChooseDirectories = false
             panel.message = "Choisissez l'image de l'icône (1024 × 1024 px ou plus)"
+        case .transcribe: panel.allowedContentTypes = [.audiovisualContent]
         default: break
         }
         panel.prompt = "Ajouter"
