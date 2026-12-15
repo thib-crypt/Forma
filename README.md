@@ -1,7 +1,8 @@
 # Forma
 
-Native macOS converter and compressor (SwiftUI, macOS 26, Apple Silicon) for images, video, audio, PDF and documents,
-built into the Finder, the Share menu, Shortcuts and the command line. Independent project: original code, design and icon.
+Native macOS file toolbox (SwiftUI, macOS 26, Apple Silicon): 17 tools to convert, compress, crop, cut out, upscale,
+vectorize, transcribe, assemble and split images, video, audio, PDF and documents, built into the Finder, the Share
+menu, Shortcuts and the command line. Independent project: original code, design and icon.
 
 **Requires** macOS 26 (Tahoe) · Apple Silicon. UI in French.
 
@@ -24,10 +25,11 @@ Optional engines (see [Engines](#engines)) are installed with Homebrew; Forma te
   inside (image preset, capped at 2560 px), rezipped with ODF/EPUB's stored `mimetype` first.
 - **Compress**: 7 image presets (+ quality, target file size), video presets (HEVC VideoToolbox), audio presets.
   pngquant + oxipng, MozJPEG (jpegtran), gifsicle, Ghostscript for PDFs. Never makes a file bigger ("Already optimized").
-- **Upscale ×2 (AI)**: Apple's on-device super-resolution model (VideoToolbox `VTSuperResolutionScaler`, Neural Engine).
+- **Upscale ×2 / ×4 (AI)**: Apple's on-device super-resolution model (VideoToolbox `VTSuperResolutionScaler`, Neural Engine).
   Tiles ≤ 1920 px with clamped context at ×4, Lanczos down to ×2 (supersampling, no seams/borders), alpha and
   16-bit preserved, EXIF orientation applied. ~1 s per input megapixel on an M3 Pro. Lanczos fallback on Intel.
-  `forma upscale <images> [--to fmt]`, Shortcut "Agrandir des images ×2", Finder service, ⌘3.
+  `forma upscale <images> [--factor 2|4] [--to fmt]` (×4 by default in the window and the CLI; the Finder menu, Services,
+  recipes and watched folders stay at ×2), Shortcut "Agrandir des images", Finder service.
 - **Before/after preview**: live re-encode with the current settings (exact size, ≈ for video from a 4 s excerpt),
   split slider / side by side / ×8 difference map, pinch & ⌘+/⌘− zoom to real pixels. Space on a row, or the eye icon.
 - **History & undo** (⌘Y): every run from the app, CLI, Shortcuts, watched folders and schedules is logged
@@ -42,8 +44,50 @@ Optional engines (see [Engines](#engines)) are installed with Homebrew; Forma te
 - **Output**: next to the original / subfolder / folder; name patterns `{original} {date} {camera}…`; conflicts;
   replace or delete originals (Trash); preserved dates; default conversions per extension.
 - **Automation**: watched folders (FSEvents), clipboard optimization, scheduled processing, saved presets.
-- **System integration**: menu bar with drop zone, Finder Services, Shortcuts (Convert / Compress),
+- **System integration**: menu bar with drop zone, Finder Services, Shortcuts for every tool,
   `forma` CLI, launch at login, notifications.
+
+## Tools (2.0)
+
+A sidebar groups the tools in five sections; ⌘1…⌘9 open the first nine. Each tool has its own list, options and bottom
+bar, and every run goes to the history and can be undone.
+
+| Section | Tools |
+|---|---|
+| *(top)* | **Convertir**, **Compresser** (the 1.x window, with an estimated size per row), **Rogner**, **Transcrire** |
+| Image | **Supprimer l'arrière-plan**, **Agrandir**, **Vectoriser**, **Icônes d'app** |
+| Vidéo | **Assembler des vidéos**, **Diaporama**, **Télécharger une vidéo** |
+| Audio | **Fusionner l'audio**, **Découper par chapitres** |
+| PDF | **Combiner des PDF**, **Diviser un PDF**, **Organiser les pages**, **Images en PDF** |
+
+- **Rogner**: margins (px for images, mm for PDFs, which keep their text and links), trim of empty borders, or an aspect
+  ratio with a smart anchor that follows the subject (Vision saliency).
+- **Supprimer l'arrière-plan**: on-device subject lifting (Vision), transparent PNG/HEIC or a flat background colour,
+  optional crop to the subject.
+- **Vectoriser**: SVG through [vtracer](https://github.com/visioncortex/vtracer) (MIT, embedded and signed in
+  `Contents/Helpers`), with logo / photo / black-and-white styles.
+- **Icônes d'app**: one image → `AppIcon.icns`, `AppIcon.ico` and an iOS `AppIcon.appiconset`, optional macOS shape.
+- **Transcrire**: text or subtitles (TXT, SRT, VTT). « Rapide » uses Apple's on-device speech recognition (about 80× real
+  time on an M3 Pro); « Haute qualité » runs whisper.cpp with a model downloaded from the tool. Nothing leaves the Mac.
+- **Assembler des vidéos** / **Fusionner l'audio**: one file in list order, without re-encoding when the clips match;
+  audio can get one chapter per file (M4B audiobook). **Découper par chapitres** does the reverse.
+- **Diaporama**: images and videos into a 30 fps MP4, with fit/fill, margins, rounded corners, background colour, per-clip
+  trims, and an optional device frame: a drawn phone, or any PNG mockup whose screen is found automatically.
+- **Télécharger une vidéo**: links to MP4 that QuickTime plays, per-link quality and size estimate, stop and resume,
+  optional transcript. Uses yt-dlp (Forma can install and update its own verified copy). For personal use; DRM is refused.
+- **PDF**: combine, split by ranges (`1-3, 5, 14-`), reorder / rotate / delete pages with thumbnails, images to PDF
+  (page size, quality, optional password).
+
+Settings gained a watermark library, metadata kept or stripped by category (with copyright fields that survive « strip »),
+border trimming, naming tokens (`{sequence:3+10}`, `{iso}`), « keep the format » rules and a Watermark tab.
+
+Automation follows the tools: the Finder menu and the Share panel offer the tools that fit the selection (with ready-made
+variants such as « Carré 1:1 », and « Envoyer sur Drop après… »), recipes can chain tools (crop 9:16 → compress → Drop),
+watched folders can run a tool, the menu bar tiles run a tool on drop, and `forma://tool/<tool>?path=…` links and
+`forma request tool <tool>` go through the same queue. Each tool has a CLI command:
+`forma crop`, `remove-background`, `upscale`, `vectorize`, `app-icons`, `transcribe`, `download`, `combine-videos`,
+`slideshow`, `merge-audio`, `split-chapters`, `combine-pdfs`, `split-pdf`, `organize-pages`, `images-to-pdf`, and
+`forma estimate` prints the estimated sizes.
 
 ## Finder, Share menu & recipes (1.3)
 - **Right-click in the Finder › Forma**: favourite formats first (“Convertir en WebP”), every format in “Convertir en…”,
@@ -104,6 +148,8 @@ dashboard password (kept in the Keychain). Once connected:
 Native first: ImageIO / Core Graphics (HEIC, AVIF, JPEG, PNG, TIFF, JP2, ICO, ICNS, PSD, EXR, DDS…), FFmpeg + VideoToolbox/AudioToolbox.
 Homebrew (optional): `brew install imagemagick ffmpeg ghostscript webp jpeg-xl mozjpeg pngquant oxipng gifsicle pandoc`,
 and `brew install --cask libreoffice` for faithful Word/Excel/PowerPoint layouts and spreadsheet/slide outputs.
+Tools: Vision (background removal, smart crop), Speech (fast transcription), `brew install whisper-cpp` for high-quality
+transcription, yt-dlp plus a JavaScript runtime (`deno` or `node`) for video downloads, vtracer (embedded).
 
 ## Updates
 Forma updates itself with [Sparkle](https://sparkle-project.org): it checks
@@ -118,6 +164,8 @@ in `project.yml` to build under your own account.
 scripts/install.sh          # xcodegen + Release build + install in /Applications + register/enable the extensions
 xcodebuild test -scheme Forma -derivedDataPath build -only-testing:FormaTests
 ```
+Vectoriser needs `Vendor/bin/vtracer` (not in git): `scripts/build-vtracer.sh` builds it with the pinned Rust toolchain;
+without it the app builds and the tool says it is unavailable.
 `install.sh` unregisters the extensions left in `build-release/`, otherwise PlugInKit may load that copy.
 Troubleshooting: `forma finder status` (loaded copy, pending requests), `forma finder reset`,
 `forma finder menu <files…>` (prints the exact menu the Finder would show), `forma request convert --to webp <files…>`
