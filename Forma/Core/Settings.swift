@@ -487,6 +487,8 @@ struct Preferences: Codable, Equatable, Sendable {
     var scheduledJobs: [ScheduledJob] = []
 
     var lastMode: ProcessMode = .convert
+    /// Forma 2.0: tool open in the main window. `nil` in older preferences: the tool then follows `lastMode`.
+    var lastTool: ToolID? = nil
     var autoStartOnDrop = false
     var autoCopyResult = false
     var notifyWhenDone = true

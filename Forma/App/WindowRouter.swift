@@ -23,14 +23,14 @@ final class WindowRouter: NSObject, NSWindowDelegate {
         }
         var defaultSize: NSSize {
             switch self {
-            case .main: NSSize(width: 980, height: 660)
+            case .main: NSSize(width: 1080, height: 700)
             case .history: NSSize(width: 820, height: 640)
             case .drop: NSSize(width: 640, height: 480)
             }
         }
         var minSize: NSSize {
             switch self {
-            case .main: NSSize(width: 760, height: 520)
+            case .main: NSSize(width: 880, height: 540)
             case .history: NSSize(width: 620, height: 420)
             case .drop: NSSize(width: 520, height: 360)
             }
@@ -111,7 +111,7 @@ final class WindowRouter: NSObject, NSWindowDelegate {
         w.identifier = NSUserInterfaceItemIdentifier(kind.rawValue)
         w.title = kind.title
         w.toolbarStyle = .unified
-        w.titleVisibility = kind == .main ? .hidden : .visible
+        w.titleVisibility = .visible
         w.isReleasedWhenClosed = false
         w.tabbingMode = .disallowed
         w.collectionBehavior.insert(.fullScreenPrimary)

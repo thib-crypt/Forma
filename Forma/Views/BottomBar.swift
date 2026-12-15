@@ -3,7 +3,6 @@ import SwiftUI
 struct BottomBar: View {
     @Environment(AppModel.self) private var model
     @Environment(PreferencesStore.self) private var store
-    @State private var showQuick = false
     @State private var showSchedule = false
 
     private var kinds: [MediaKind] {
@@ -12,28 +11,30 @@ struct BottomBar: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if model.isRunning && model.runningMode == model.mode {
-                ProgressView(value: model.overallProgress)
-                    .progressViewStyle(.linear)
-                    .tint(.accentColor)
-                    .padding(.horizontal, 18)
-                    .padding(.top, 6)
-            }
-            HStack(spacing: 12) {
-                summary
-                Spacer(minLength: 8)
-                targets
-                Spacer(minLength: 8)
-                actions
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+        ToolBottomBarLayout(progress: isRunningHere ? model.overallProgress : nil) {
+            summary
+        } controls: {
+            targets
+        } actions: {
+            actions
         }
-        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
-        .padding(.horizontal, 14)
-        .padding(.bottom, 12)
         .sheet(isPresented: $showSchedule) { ScheduleSheet() }
+    }
+
+    private var isRunningHere: Bool { model.isRunning && model.runningMode == model.mode }
+
+    /// Short description of the options the popover changes.
+    private var optionsSummary: String {
+        let p = store.prefs.processing
+        var parts: [String] = []
+        switch p.output.destination {
+        case .alongside: parts.append(p.output.replaceOriginals && model.mode == .compress ? "Remplace les originaux" : "À côté de l'original")
+        case .subfolder: parts.append("Sous-dossier « \(p.output.subfolderName) »")
+        case .custom: parts.append(p.output.customFolderPath.map { "Dans « \(URL(fileURLWithPath: $0).lastPathComponent) »" } ?? "Dossier à choisir")
+        }
+        if model.mode != .upscale, p.image.resizeMode != .none { parts.append("Redimensionné") }
+        if p.image.metadata == .stripAll { parts.append("Sans métadonnées") }
+        return parts.joined(separator: " · ")
     }
 
     // MARK: Left
@@ -58,7 +59,7 @@ struct BottomBar: View {
                     }
                 }
             } else if model.isRunning {
-                Text(model.isPaused ? "En pause — les fichiers en cours se terminent" : "\(model.doneCount) / \(model.items.count) traités")
+                Text(model.isPaused ? "En pause : les fichiers en cours se terminent" : "\(model.doneCount) / \(model.items.count) traités")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             } else if model.totalSaved > 0 {
                 Text("\(model.totalSaved.formattedBytes) économisés").font(.system(size: 11)).foregroundStyle(.green)
@@ -66,7 +67,6 @@ struct BottomBar: View {
                 Text("Prêt").font(.system(size: 11)).foregroundStyle(.secondary)
             }
         }
-        .frame(minWidth: 150, alignment: .leading)
     }
 
     // MARK: Middle
@@ -128,10 +128,7 @@ struct BottomBar: View {
 
     @ViewBuilder private var actions: some View {
         HStack(spacing: 8) {
-            Button { showQuick.toggle() } label: { Image(systemName: "slider.horizontal.3") }
-                .buttonStyle(.glass)
-                .help("Réglages de traitement")
-                .popover(isPresented: $showQuick, arrowEdge: .top) { QuickSettings(mode: model.mode) }
+            ToolOptionsButton(summary: optionsSummary) { QuickSettings(mode: model.mode) }
 
             Menu {
                 Button("Planifier pour plus tard…", systemImage: "clock") { showSchedule = true }
@@ -152,7 +149,7 @@ struct BottomBar: View {
                 .buttonStyle(.glass)
                 .fixedSize()
 
-            if model.isRunning && model.runningMode == model.mode {
+            if isRunningHere {
                 Button { model.isPaused ? model.resume() : model.pause() } label: {
                     Image(systemName: model.isPaused ? "play.fill" : "pause.fill")
                 }
@@ -163,6 +160,7 @@ struct BottomBar: View {
                 }
                 .buttonStyle(.glassProminent)
                 .tint(.red)
+                .help("Arrête la file. Les fichiers déjà traités sont gardés, les autres restent dans la liste.")
             } else {
                 Button { model.start() } label: {
                     Label(model.mode.label, systemImage: model.mode.symbol)

@@ -1,0 +1,56 @@
+import Foundation
+import Testing
+
+@Suite("Outils · barre latérale")
+struct ToolIDTests {
+    @Test func seventeenToolsInFiveSections() {
+        #expect(ToolID.allCases.count == 17)
+        #expect(ToolSection.allCases.map { $0.tools.count } == [4, 4, 3, 2, 4])
+        #expect(ToolSection.general.title == nil)
+        #expect(ToolSection.allCases.compactMap(\.title) == ["Image", "Vidéo", "Audio", "PDF"])
+    }
+
+    @Test func sidebarOrder() {
+        #expect(ToolSection.general.tools == [.convert, .compress, .crop, .transcribe])
+        #expect(ToolSection.image.tools == [.removeBackground, .upscale, .vectorize, .appIcons])
+        #expect(ToolSection.pdf.tools == [.combinePDFs, .splitPDF, .organizePages, .imagesToPDF])
+        // Sections are contiguous: allCases walks them in order.
+        #expect(ToolID.allCases == ToolSection.allCases.flatMap(\.tools))
+    }
+
+    @Test func onlyThePipelineToolsAreAvailable() {
+        #expect(ToolID.available == [.convert, .compress, .upscale])
+        #expect(ToolID.available.map(\.shortcutDigit) == [1, 2, 3])
+        #expect(ToolID.crop.shortcutDigit == nil)
+    }
+
+    @Test func bridgeToProcessMode() {
+        for mode in ProcessMode.allCases { #expect(ToolID(mode).processMode == mode) }
+        #expect(ToolID.upscale.section == .image)
+        #expect(ToolID.vectorize.processMode == nil)
+    }
+
+    @Test func paletteSearchIgnoresCaseAndAccents() {
+        #expect(ToolID.upscale.matches("agr"))
+        #expect(ToolID.transcribe.matches("SOUS-TITRES"))
+        #expect(ToolID.removeBackground.matches("detourer"))
+        #expect(ToolID.compress.matches(""))
+        #expect(!ToolID.convert.matches("chapitres"))
+    }
+
+    @Test func unknownToolDecodesAsConvert() throws {
+        let decoded = try JSONDecoder().decode([ToolID].self, from: Data(#"["upscale","futureTool"]"#.utf8))
+        #expect(decoded == [.upscale, .convert])
+    }
+
+    @Test func toolsTakeTheirKinds() {
+        let photo = URL(fileURLWithPath: "/tmp/forma-tests/photo.jpg")
+        let pdf = URL(fileURLWithPath: "/tmp/forma-tests/doc.pdf")
+        let song = URL(fileURLWithPath: "/tmp/forma-tests/song.mp3")
+        #expect(ToolID.upscale.takes(photo))
+        #expect(!ToolID.upscale.takes(pdf))
+        #expect(!ToolID.upscale.takes(song))
+        #expect(ToolID.convert.takes(song))
+        #expect(ToolID.combinePDFs.takes(pdf))
+    }
+}

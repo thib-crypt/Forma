@@ -14,6 +14,7 @@ struct FileListView: View {
                     .contextMenu { FileContextMenu(item: item) }
             }
             .onDelete { idx in model.remove(Set(idx.map { model.items[$0].id })) }
+            .onMove { from, to in model.move(fromOffsets: from, toOffset: to) }
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)

@@ -65,9 +65,27 @@ final class FileItem: Identifiable {
 final class AppModel {
     static let shared = AppModel()
 
+    /// Pipeline mode of the list shown. Kept in step with `tool` both ways, so the code that predates the sidebar
+    /// (menu bar, preview, requests) can keep setting the mode.
     var mode: ProcessMode {
-        didSet { PreferencesStore.shared.prefs.lastMode = mode }
+        didSet {
+            guard mode != oldValue else { return }
+            PreferencesStore.shared.prefs.lastMode = mode
+            if tool.processMode != mode { tool = ToolID(mode) }
+        }
     }
+    /// Tool selected in the sidebar (remembered across launches).
+    var tool: ToolID {
+        didSet {
+            guard tool != oldValue else { return }
+            PreferencesStore.shared.prefs.lastTool = tool
+            if let m = tool.processMode, m != mode { mode = m }
+        }
+    }
+    /// ⌘K « Aller à l'outil… » palette.
+    var showPalette = false
+    /// Shown above the list when dropped files did not fit the tool.
+    var suggestion: ToolSuggestion?
     var convertItems: [FileItem] = []
     var compressItems: [FileItem] = []
     var upscaleItems: [FileItem] = []
@@ -82,7 +100,11 @@ final class AppModel {
     private var pauseContinuations: [CheckedContinuation<Void, Never>] = []
 
     private init() {
-        mode = PreferencesStore.shared.prefs.lastMode
+        let prefs = PreferencesStore.shared.prefs
+        let saved = prefs.lastTool ?? ToolID(prefs.lastMode)
+        let opened = saved.isAvailable ? saved : .convert
+        tool = opened
+        mode = opened.processMode ?? prefs.lastMode
     }
 
     var prefs: Preferences {
@@ -124,6 +146,40 @@ final class AppModel {
         let shouldStart = autoStart ?? (m != .convert && prefs.autoStartOnDrop)
         if shouldStart { start(mode: m) }
         return new.count
+    }
+
+    /// Shows the main window on a tool (⌘1…⌘9, palette, menu bar), and the ⌘K palette if asked.
+    func open(_ tool: ToolID?, palette: Bool = false) {
+        if let tool, tool.isAvailable { self.tool = tool }
+        WindowRouter.shared.show(.main)
+        if palette { showPalette = true }
+    }
+
+    /// Files dropped on a tool (its sidebar row, or its own window area): opens the tool, adds what it takes, and offers
+    /// another tool for the rest. Returns how many files were added.
+    @discardableResult
+    func drop(_ urls: [URL], on tool: ToolID) -> Int {
+        guard let m = tool.processMode else { return 0 }
+        self.tool = tool
+        let files = Pipeline.expand(urls)
+        let refused = files.filter { !tool.takes($0) }
+        let added = add(files.filter { !refused.contains($0) }, mode: m)
+        suggestion = refused.isEmpty ? nil : ToolSuggestion(files: refused, refusedBy: tool, added: added)
+        return added
+    }
+
+    /// Runs the suggested tool on the files the previous one refused.
+    func acceptSuggestion() {
+        guard let s = suggestion, let alternative = s.alternative else { return }
+        suggestion = nil
+        drop(s.files, on: alternative)
+    }
+
+    /// Drag-to-reorder in the current list (processing follows the list order).
+    func move(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var list = items
+        list.move(fromOffsets: source, toOffset: destination)
+        setItems(list, for: mode)
     }
 
     private func loadThumbnail(_ item: FileItem) {
@@ -264,6 +320,8 @@ final class AppModel {
         var summary = "\(done.count) fichier\(done.count > 1 ? "s" : "") traité\(done.count > 1 ? "s" : "") en \(Self.format(elapsed))"
         if before > after { summary += " · \((before - after).formattedBytes) économisés" }
         if !failed.isEmpty { summary += " · \(failed.count) échec\(failed.count > 1 ? "s" : "")" }
+        let stopped = batch.filter { $0.status == .cancelled }.count
+        if stopped > 0 { summary += " · arrêté, \(stopped) restant\(stopped > 1 ? "s" : "")" }
         lastBatchSummary = summary
         guard !done.isEmpty || !failed.isEmpty else { return }
 
@@ -377,6 +435,31 @@ final class AppModel {
 
 extension ItemStatus {
     var isProcessing: Bool { if case .processing = self { true } else { false } }
+}
+
+/// Files a tool refused when they were dropped on it, and the available tool that takes them.
+struct ToolSuggestion: Equatable {
+    let files: [URL]
+    let refusedBy: ToolID
+    let added: Int
+
+    /// First available tool, in sidebar order, that takes every refused file.
+    var alternative: ToolID? {
+        ToolID.available.first { tool in tool != refusedBy && files.allSatisfy(tool.takes) }
+    }
+
+    var message: String {
+        let n = files.count
+        let what = n == 1 ? "1 fichier ignoré" : "\(n) fichiers ignorés"
+        let takes: String = switch refusedBy.accepts {
+        case [.image]: "ne prend que des images"
+        case [.audio]: "ne prend que de l'audio"
+        case [.video]: "ne prend que des vidéos"
+        case [.document]: "ne prend que des PDF"
+        default: "ne prend pas ces fichiers"
+        }
+        return "\(what) : \(refusedBy.label) \(takes)."
+    }
 }
 
 /// Limits progress callbacks to ~15/s per file so a 4K encode never floods the main thread.

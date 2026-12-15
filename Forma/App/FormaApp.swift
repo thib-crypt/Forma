@@ -33,7 +33,10 @@ struct FormaApp: App {
         // the Finder or a shortcut even when no SwiftUI view exists yet. This scene only carries the menus
         // and is never shown: its "Réglages…" item is replaced below.
         Settings { EmptyView() }
-            .commands { FormaCommands(model: AppModel.shared, store: PreferencesStore.shared) }
+            .commands {
+                SidebarCommands()
+                FormaCommands(model: AppModel.shared, store: PreferencesStore.shared)
+            }
     }
 }
 
@@ -57,11 +60,19 @@ struct FormaCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("Ajouter des fichiers…") { AddPanel.present() }.keyboardShortcut("o")
         }
-        CommandMenu("Traitement") {
-            Button("Convertir") { model.mode = .convert }.keyboardShortcut("1")
-            Button("Compresser") { model.mode = .compress }.keyboardShortcut("2")
-            Button("Agrandir ×2 (IA)") { model.mode = .upscale }.keyboardShortcut("3")
+        CommandMenu("Outils") {
+            ForEach(ToolID.available) { tool in
+                if let digit = tool.shortcutDigit {
+                    Button(tool.label) { model.open(tool) }
+                        .keyboardShortcut(KeyEquivalent(Character(String(digit))), modifiers: .command)
+                } else {
+                    Button(tool.label) { model.open(tool) }
+                }
+            }
             Divider()
+            Button("Aller à l'outil…") { model.open(nil, palette: true) }.keyboardShortcut("k")
+        }
+        CommandMenu("Traitement") {
             Button(model.isRunning ? "Arrêter" : "Démarrer") {
                 model.isRunning ? model.cancel() : model.start()
             }.keyboardShortcut(.return, modifiers: .command)
@@ -95,14 +106,16 @@ struct FormaCommands: Commands {
 }
 
 enum AddPanel {
-    @MainActor static func present(mode: ProcessMode? = nil) {
+    /// Open panel for the given tool (the one open in the main window by default).
+    @MainActor static func present(tool: ToolID? = nil) {
+        let tool = tool ?? AppModel.shared.tool
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = true
         panel.canChooseFiles = true
-        panel.message = "Choisissez des fichiers ou des dossiers à convertir ou compresser"
+        panel.message = "Choisissez des fichiers ou des dossiers pour « \(tool.label) »"
         panel.prompt = "Ajouter"
-        if panel.runModal() == .OK { AppModel.shared.add(panel.urls, mode: mode) }
+        if panel.runModal() == .OK { AppModel.shared.drop(panel.urls, on: tool) }
     }
 }
 
