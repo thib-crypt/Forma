@@ -165,6 +165,8 @@ struct WatchLedger: Codable, Equatable, Sendable {
         var size: Int64
         var modified: Double
         var at: Double
+        /// A result Forma wrote there: kept by « Tout retraiter » and by the TTL, so it is never processed again.
+        var output: Bool? = nil
     }
 
     /// Folder id → path → stamp.
@@ -180,13 +182,14 @@ struct WatchLedger: Codable, Equatable, Sendable {
         return s.size == size && modified.timeIntervalSince1970 <= s.modified + 0.5
     }
 
-    mutating func mark(_ folder: UUID, path: String, size: Int64, modified: Date, at: Date = Date()) {
+    mutating func mark(_ folder: UUID, path: String, size: Int64, modified: Date, at: Date = Date(), output: Bool = false) {
         folders[folder.uuidString, default: [:]][path] = Stamp(size: size, modified: modified.timeIntervalSince1970,
-                                                              at: at.timeIntervalSince1970)
+                                                              at: at.timeIntervalSince1970, output: output ? true : nil)
     }
 
+    /// « Tout retraiter »: the inputs become new again, the results written there stay known.
     mutating func forget(_ folder: UUID) {
-        folders[folder.uuidString] = nil
+        folders[folder.uuidString] = folders[folder.uuidString]?.filter { $0.value.output == true }
         scanned.remove(folder.uuidString)
     }
 
@@ -198,7 +201,7 @@ struct WatchLedger: Codable, Equatable, Sendable {
         scanned = scanned.filter { keep.contains($0) }
         let limit = now.timeIntervalSince1970 - Self.ttl
         for (id, entries) in folders {
-            var e = entries.filter { $0.value.at >= limit }
+            var e = entries.filter { $0.value.at >= limit || $0.value.output == true }
             if e.count > Self.maxPerFolder {
                 let newest = e.sorted { $0.value.at > $1.value.at }.prefix(Self.maxPerFolder)
                 e = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })

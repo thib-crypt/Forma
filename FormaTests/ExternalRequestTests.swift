@@ -115,3 +115,40 @@ struct FinderOrderTests {
         #expect(FinderOrder.sorted(urls).map(\.path) == ["/d/b.png", "/d/z.png", "/d/sub/a.png"])
     }
 }
+
+@Suite("Valeurs extérieures hors limites")
+struct OutOfRangeInputTests {
+    @Test func infiniteNumbersStayText() {
+        #expect(JSONValue(parsing: "1.0e999") == .string("1.0e999"))
+        let options: [String: JSONValue] = ["q": .double(.infinity)]
+        #expect(options.jsonData == nil)   // no exception
+    }
+
+    @Test func captionTimesAreBounded() {
+        #expect(CaptionReader.seconds("00:00:inf") == nil)
+        #expect(CaptionReader.seconds("00:00:1e400") == nil)
+        #expect(CaptionWriter.timestamp(.infinity, vtt: false) == "00:00:00,000")
+        #expect(CaptionWriter.timestamp(.nan, vtt: true) == "00:00:00.000")
+        #expect(CaptionWriter.timestamp(61.5, vtt: false) == "00:01:01,500")
+    }
+
+    @Test func marginsLargerThanTheImageCropNothing() {
+        #expect(CropGeometry.margins(CGSize(width: 100, height: 100), CropEdges(top: 0, bottom: 0, left: 80, right: 80)) == nil)
+        #expect(CropGeometry.margins(CGSize(width: 100, height: 100), CropEdges(top: 10, bottom: 10, left: 10, right: 10))
+                == CGRect(x: 10, y: 10, width: 80, height: 80))
+    }
+}
+
+@Suite("Liens forma:// · options")
+struct UntrustedToolOptionsTests {
+    @Test func pathsAndPlacesAreDropped() {
+        let given: [String: JSONValue] = [
+            "destinationPath": .string("~/Library/LaunchAgents"), "mockupPath": .string("/etc/x.png"),
+            "password": .string("x"), "overwrite": .bool(true), "outputName": .string("../../x"),
+            "pageRange": .string("1-3"), "quality": .int(80), "ratio": .string("9:16"),
+            "styles": .object(["a": .string("/tmp/y")]),
+        ]
+        let kept = ToolRequestTrust.untrustedOptions(given)
+        #expect(Set(kept.keys) == ["pageRange", "quality", "ratio"])
+    }
+}

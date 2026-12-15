@@ -740,6 +740,12 @@ final class PreferencesStore {
     private init() {
         var loaded = Preferences()
         let stored = Self.testFile.map { FileManager.default.contents(atPath: $0) } ?? UserDefaults.standard.data(forKey: key)
+        if let data = stored, Self.decode(data) == nil {
+            Self.keepCopy(of: data, unreadable: true)
+        }
+        if let data = stored, let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any], raw["tools"] == nil {
+            Self.keepCopy(of: data, unreadable: false)   // written by 1.x
+        }
         if let data = stored, let p = Self.decode(data) {
             loaded = p
             // First launch with rules: carry over the old single-setting optimizer.
@@ -801,9 +807,31 @@ final class PreferencesStore {
         PreferencesMigration.fillElements(&stored, key: "videoPresets", field: "value", defaults: json(VideoSettings()))
         PreferencesMigration.fillElements(&stored, key: "audioPresets", field: "value", defaults: json(AudioSettings()))
         PreferencesMigration.fillElements(&stored, key: "scheduledJobs", field: "snapshot", defaults: json(ProcessingSnapshot()))
+        // Saved by this version: every key is there, read as is (an optional left empty stays empty instead of
+        // taking its default back).
+        if let upgraded = try? JSONSerialization.data(withJSONObject: stored),
+           let p = try? JSONDecoder().decode(Preferences.self, from: upgraded) { return p }
         let defaults = json(Preferences())
         guard !defaults.isEmpty,
               let merged = try? JSONSerialization.data(withJSONObject: PreferencesMigration.merge(defaults, stored)) else { return nil }
         return try? JSONDecoder().decode(Preferences.self, from: merged)
+    }
+
+    /// Stored preferences that could not be read are copied to a file before anything overwrites them, and the
+    /// preferences written by a 1.x version are kept once, for going back.
+    private static func keepCopy(of data: Data, unreadable: Bool) {
+        let fm = FileManager.default
+        let dir: URL
+        if let file = testFile { dir = URL(fileURLWithPath: file).deletingLastPathComponent() }
+        else {
+            guard let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+            dir = support.appendingPathComponent("Forma/Preferences", isDirectory: true)
+        }
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let name = unreadable ? "unreadable-\(stamp).json" : "before-2.0.json"
+        let url = dir.appendingPathComponent(name)
+        if !unreadable, fm.fileExists(atPath: url.path) { return }
+        try? data.write(to: url, options: .atomic)
     }
 }

@@ -166,7 +166,7 @@ final class AppModel {
     /// Files dropped on a tool (its sidebar row, or its own window area): opens the tool, adds what it takes, and offers
     /// another tool for the rest. Returns how many files were added.
     @discardableResult
-    func drop(_ urls: [URL], on tool: ToolID) -> Int {
+    func drop(_ urls: [URL], on tool: ToolID, autoStart: Bool? = nil) -> Int {
         guard tool.isAvailable else { return 0 }
         self.tool = tool
         let files = Pipeline.expand(urls)
@@ -174,7 +174,7 @@ final class AppModel {
         let taken = files.filter { !refused.contains($0) }
         let added: Int
         if let m = tool.processMode {
-            added = add(taken, mode: m)
+            added = add(taken, mode: m, autoStart: autoStart)
         } else {
             added = store(for: tool)?.add(taken) ?? 0
         }
@@ -184,6 +184,15 @@ final class AppModel {
 
     /// The list of a tool that is not a pipeline mode.
     func store(for tool: ToolID) -> ToolStore? { toolStores[tool] }
+
+    /// A tool of the sidebar (not Convertir / Compresser) is working, or a download.
+    var toolsAreWorking: Bool { toolStores.values.contains(where: \.isRunning) || DownloadStore.shared.isRunning }
+
+    /// Stops every tool of the sidebar and the downloads (quitting).
+    func stopTools() {
+        for s in toolStores.values where s.isRunning { s.stop() }
+        if DownloadStore.shared.isRunning { DownloadStore.shared.stop() }
+    }
 
     /// What the sidebar shows for a tool: its activity while it works, its number of files otherwise.
     func activity(for tool: ToolID) -> (count: Int, working: Bool, progress: Double, paused: Bool) {

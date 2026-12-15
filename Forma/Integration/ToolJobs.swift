@@ -32,8 +32,10 @@ enum ToolJobs {
         case missingTool
         case unavailable(ToolID)
         case pipelineTool(ToolID)
+        case untrustedLinks(ToolID)
         var errorDescription: String? {
             switch self {
+            case .untrustedLinks(let t): "Un lien forma:// ne peut pas lancer « \(t.label) » : ajoutez les liens dans Forma."
             case .missingTool: "Cette version de Forma ne connaît pas l'outil demandé."
             case .unavailable(let t): "« \(t.label) » n'est pas encore disponible dans cette version de Forma."
             case .pipelineTool(let t): "« \(t.label) » se lance comme un traitement ordinaire."
@@ -53,6 +55,8 @@ enum ToolJobs {
         guard let tool = r.tool else { throw PlanError.missingTool }
         guard tool.processMode == nil else { throw PlanError.pipelineTool(tool) }
         guard tool.engine == .runner else { throw PlanError.unavailable(tool) }
+        // Any web page can open a forma:// link: it never starts a download by itself.
+        if !trusted, tool.shape == .links { throw PlanError.untrustedLinks(tool) }
 
         // Files: given ones keep their order, a folder's files come in Finder name order.
         var inputs: [URL] = []
@@ -76,7 +80,8 @@ enum ToolJobs {
         }
 
         // Options: the request's over the saved ones (the runner then fills the rest with its defaults).
-        let options = savedOptions(tool, prefs: prefs).merging(r.toolOptions ?? [:]) { _, given in given }
+        let given = trusted ? (r.toolOptions ?? [:]) : ToolRequestTrust.untrustedOptions(r.toolOptions ?? [:])
+        let options = savedOptions(tool, prefs: prefs).merging(given) { _, given in given }
 
         // Destination
         let external: Set<RequestSource> = [.finder, .share, .service, .url, .cli]

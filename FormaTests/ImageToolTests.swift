@@ -182,7 +182,7 @@ struct ImageToolOptionTests {
         #expect(UpscaleFactor(scale: 4) == .x4)
         #expect(UpscaleFactor(scale: nil) == .x2)
         #expect(UpscaleFactor(scale: 3) == .x2)
-        #expect(UpscaleFactor.x4.maxInputPixels == 12_000_000)
+        #expect(UpscaleFactor.x4.maxInputPixels >= 4032 * 3024)
         #expect(UpscaleFactor.x2.maxInputPixels == 50_000_000)
         #expect(UpscaleNaming.pattern("{original}@2x", factor: 4) == "{original}@4x")
         #expect(UpscaleNaming.pattern("{original}@2x", factor: 2) == "{original}@2x")

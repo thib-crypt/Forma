@@ -67,6 +67,7 @@ enum CLIInstaller {
 
 final class ServicesProvider: NSObject {
     /// « Ajouter » opens the window on the tool that takes the files (the open one if it does, otherwise Convertir).
+    /// It only adds them, as in 1.x: « Démarrer au dépôt » is for drops, not for this service.
     @objc func addFiles(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         let urls = fileURLs(pboard)
         Task { @MainActor in
@@ -76,7 +77,7 @@ final class ServicesProvider: NSObject {
             let model = AppModel.shared
             let files = Pipeline.expand(urls)
             let tool = !files.isEmpty && files.allSatisfy(model.tool.takes) ? model.tool : .convert
-            if model.drop(urls, on: tool) == 0 { Toast.show("Aucun fichier compatible dans la sélection", symbol: "exclamationmark.triangle") }
+            if model.drop(urls, on: tool, autoStart: false) == 0 { Toast.show("Aucun fichier compatible dans la sélection", symbol: "exclamationmark.triangle") }
         }
     }
     /// Tools run in the background (`RequestAction.tool`), without a window, in Finder name order.

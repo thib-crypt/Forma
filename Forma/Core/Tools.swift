@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// External engines. Everything native (ImageIO, VideoToolbox through ffmpeg, PDFKit) is used first;
 /// these binaries only cover formats macOS can't write on its own.
@@ -160,6 +161,7 @@ enum ProcessRunner {
                     if process.isRunning { process.terminate() }
                 }
                 process.terminationHandler = { p in
+                    ProcessRunner.live.withLock { _ = $0.removeValue(forKey: ObjectIdentifier(p)) }
                     timer.cancel()
                     outPipe.fileHandleForReading.readabilityHandler = nil
                     errPipe.fileHandleForReading.readabilityHandler = nil
@@ -180,6 +182,7 @@ enum ProcessRunner {
                 }
                 do {
                     try process.run()
+                    ProcessRunner.live.withLock { $0[ObjectIdentifier(process)] = process }
                     timer.resume()
                     if let inPipe, let stdin {
                         DispatchQueue.global().async {
@@ -195,6 +198,15 @@ enum ProcessRunner {
         } onCancel: {
             if process.isRunning { process.terminate() }
         }
+    }
+
+    /// The child processes running now (ffmpeg, yt-dlp, whisper…): ended with the app, which would otherwise leave them
+    /// running on their own.
+    static let live = OSAllocatedUnfairLock<[ObjectIdentifier: Process]>(initialState: [:])
+
+    static func terminateAll() {
+        let all = live.withLock { Array($0.values) }
+        for p in all where p.isRunning { p.terminate() }
     }
 
     /// Runs and throws a readable error when the exit status is non-zero.

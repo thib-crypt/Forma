@@ -171,7 +171,7 @@ enum MediaEngine {
             let hasArt = info.hasCoverArt && !isVideoIn
             var coverInput: Int?
             if coverCapable, job.audio.embedCoverArt, !hasArt || !job.audio.skipIfArtwork,
-               let cover = folderCover(near: job.input, names: CoverArtNames.parse(job.audio.coverArtNames)) {
+               let cover = folderCover(near: job.input, names: CoverArtNames.names(from: job.audio.coverArtNames)) {
                 a += ["-i", cover.path]; coverInput = inputCount; inputCount += 1
             }
             a += ["-map", "0:a:0"]

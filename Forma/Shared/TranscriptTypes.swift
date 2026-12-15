@@ -214,7 +214,8 @@ enum CaptionSegmenter {
 enum CaptionWriter {
     /// `01:02:03,456` (SRT) or `01:02:03.456` (WebVTT).
     static func timestamp(_ seconds: Double, vtt: Bool) -> String {
-        let ms = max(0, Int((seconds * 1000).rounded()))
+        // Up to 99:59:59.999; a value that is not a number counts as 0 (Int() of it would crash).
+        let ms = seconds.isFinite ? Int((min(max(seconds, 0), 359_999.999) * 1000).rounded()) : 0
         return String(format: "%02d:%02d:%02d%@%03d", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, vtt ? "." : ",", ms % 1000)
     }
 
@@ -334,9 +335,9 @@ enum CaptionReader {
     static func seconds(_ text: String) -> Double? {
         let t = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
         let parts = t.split(separator: ":").map(String.init)
-        guard (2...3).contains(parts.count), let s = Double(parts.last!) else { return nil }
+        guard (2...3).contains(parts.count), let s = Double(parts.last!), s.isFinite, s >= 0 else { return nil }
         let nums = parts.dropLast().compactMap { Int($0) }
-        guard nums.count == parts.count - 1 else { return nil }
+        guard nums.count == parts.count - 1, nums.allSatisfy({ (0...1_000_000).contains($0) }) else { return nil }
         return nums.reduce(0) { $0 * 60 + Double($1) } * 60 + s
     }
 

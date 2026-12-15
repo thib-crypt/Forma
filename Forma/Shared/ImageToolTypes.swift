@@ -100,9 +100,10 @@ struct CropOptions: Codable, Equatable, Sendable {
 enum CropGeometry {
     /// What is left once `edges` are taken off a `size` area; nil when nothing would remain.
     static func margins(_ size: CGSize, _ edges: CropEdges) -> CGRect? {
-        let r = CGRect(x: edges.left, y: edges.top, width: size.width - edges.left - edges.right,
-                       height: size.height - edges.top - edges.bottom)
-        return r.width >= 1 && r.height >= 1 ? r : nil
+        // Checked on the raw values: CGRect makes a negative width positive (margins larger than the image).
+        let w = size.width - edges.left - edges.right, h = size.height - edges.top - edges.bottom
+        guard w >= 1, h >= 1, edges.left >= 0, edges.top >= 0, edges.right >= 0, edges.bottom >= 0 else { return nil }
+        return CGRect(x: edges.left, y: edges.top, width: w, height: h)
     }
 
     /// The largest `ratio` rectangle inside `size`, placed by `anchor`. `salient` (top-left space too) centres the
@@ -289,7 +290,8 @@ enum UpscaleFactor: Int, Codable, CaseIterable, Identifiable, Sendable {
     var label: String { "×\(rawValue)" }
 
     /// Largest input the factor takes: ×4 makes 16 times the pixels (12 Mpx → 192 Mpx, ~0.8 GB while it works).
-    var maxInputPixels: Int { self == .x4 ? 12_000_000 : 50_000_000 }
+    /// « 12 Mpx » includes the 12 MP photos of phones and cameras (4032 × 3024 = 12.19 Mpx).
+    var maxInputPixels: Int { self == .x4 ? 12_600_000 : 50_000_000 }
     var maxInputLabel: String { self == .x4 ? "12 Mpx" : "50 Mpx" }
 
     /// 2 or 4; anything else (an older or newer value) is ×2.

@@ -236,6 +236,10 @@ struct ImageOptionTests {
         #expect(CoverArtNames.find(in: ["Folder.JPG", "cover.png", "a.mp3"], names: names) == "Folder.JPG")
         #expect(CoverArtNames.find(in: ["front.png"], names: names) == "front.png")
         #expect(CoverArtNames.find(in: ["back.jpg"], names: names) == nil)
+        #expect(CoverArtNames.find(in: ["Cover.PNG"], names: names) == "Cover.PNG")
+        let defaults = CoverArtNames.names(from: CoverArtNames.defaultList)
+        #expect(CoverArtNames.find(in: ["AlbumArt.jpg", "x.mp3"], names: defaults) == "AlbumArt.jpg")
+        #expect(CoverArtNames.find(in: ["AlbumArt.jpg"], names: CoverArtNames.names(from: "front.jpg")) == nil)
     }
 
     /// A white 20 × 10 picture with a dark 6 × 4 block at (8, 3), and a few near-white pixels.
@@ -259,5 +263,35 @@ struct ImageOptionTests {
         // A plain picture has nothing to trim.
         let plain = [UInt8](repeating: 200, count: 20 * 10 * 4)
         #expect(plain.withUnsafeBytes { EdgeTrimScanner.contentRect(pixels: $0, width: 20, height: 10, bytesPerRow: 80, fuzzPercent: 5) } == nil)
+    }
+}
+
+@Suite("Réglages · fusion tolérante")
+struct PreferencesMergeTests {
+    struct Box: Codable, Equatable {
+        var destination: RequestDestination = .standard
+        var nested = Inner()
+        struct Inner: Codable, Equatable { var a = 1; var b = "x" }
+    }
+
+    func object<T: Encodable>(_ v: T) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(v)) as? [String: Any])
+    }
+
+    func merged(_ stored: [String: Any]) throws -> Box {
+        let m = PreferencesMigration.merge(try object(Box()), stored)
+        return try JSONDecoder().decode(Box.self, from: JSONSerialization.data(withJSONObject: m))
+    }
+
+    @Test func anotherEnumCaseReplacesTheDefault() throws {
+        for d in [RequestDestination.alongside, .clipboard, .folder("/x")] {
+            #expect(try merged(object(Box(destination: d))).destination == d)
+        }
+    }
+
+    @Test func nestedObjectsStillMerge() throws {
+        let b = try merged(["nested": ["a": 5]])
+        #expect(b.nested == Box.Inner(a: 5, b: "x"))
+        #expect(b.destination == .standard)
     }
 }

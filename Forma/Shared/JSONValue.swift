@@ -73,7 +73,7 @@ enum JSONValue: Codable, Hashable, Sendable {
         default: break
         }
         if let i = Int(t) { self = .int(i); return }
-        if let d = Double(t), t.contains(".") { self = .double(d); return }
+        if let d = Double(t), t.contains("."), d.isFinite { self = .double(d); return }
         if t.first == "[" || t.first == "{", let data = t.data(using: .utf8),
            let obj = try? JSONSerialization.jsonObject(with: data) {
             self = JSONValue(any: obj)
@@ -88,7 +88,10 @@ enum JSONValue: Codable, Hashable, Sendable {
 extension Dictionary where Key == String, Value == JSONValue {
     /// The object as JSON data (keys sorted, for stable files and tests).
     var jsonData: Data? {
-        try? JSONSerialization.data(withJSONObject: mapValues(\.any), options: [.sortedKeys])
+        // An infinite number would raise an Objective-C exception, which nothing can catch.
+        let object = mapValues(\.any)
+        guard JSONSerialization.isValidJSONObject(object) else { return nil }
+        return try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
 
     /// A JSON object from data; nil when the data is not an object.

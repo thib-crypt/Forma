@@ -153,14 +153,29 @@ final class ToolContext: @unchecked Sendable {
     /// Files moved to the Trash by this run (replaced by `--overwrite`), for undo.
     private(set) var trashed: [TrashedFile] = []
 
-    /// Moves a finished temporary file to its destination. An existing file there (only with `overwrite`) goes to the Trash.
+    /// Moves a finished temporary file to its destination. With `overwrite`, a file already there goes to the Trash;
+    /// without it, a file that appeared there during the run (another job, the user) is kept and the result takes the
+    /// next free name. Use the returned URL.
     @discardableResult
     func commit(_ temp: URL, to destination: URL) throws -> URL {
         let fm = FileManager.default
+        var destination = destination
         if fm.fileExists(atPath: destination.path) {
-            var inTrash: NSURL?
-            try fm.trashItem(at: destination, resultingItemURL: &inTrash)
-            if let t = inTrash as URL? { lock.withLock { trashed.append(TrashedFile(original: destination.path, trash: t.path)) } }
+            if overwrite {
+                var inTrash: NSURL?
+                try fm.trashItem(at: destination, resultingItemURL: &inTrash)
+                let original = destination.path
+                if let t = inTrash as URL? { lock.withLock { trashed.append(TrashedFile(original: original, trash: t.path)) } }
+            } else {
+                let folder = destination.deletingLastPathComponent()
+                let ext = destination.pathExtension, base = destination.deletingPathExtension().lastPathComponent
+                let name = lock.withLock { () -> String in
+                    let n = ToolNaming.unique(base, ext: ext, reserved: reserved) { fm.fileExists(atPath: folder.appendingPathComponent($0).path) }
+                    reserved.insert(n.lowercased())
+                    return n
+                }
+                destination = folder.appendingPathComponent(name)
+            }
         }
         try fm.moveItem(at: temp, to: destination)
         lock.withLock { temporaries.removeAll { $0 == temp } }

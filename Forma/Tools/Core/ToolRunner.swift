@@ -74,6 +74,7 @@ enum ToolOptionsCoding {
             return try JSONDecoder().decode(O.self, from: json)
         }
         let merged = base.merging(given) { old, new in coerce(new, like: old) }
+        guard JSONSerialization.isValidJSONObject(merged) else { throw ToolError("Option invalide (nombre hors limites).") }
         return try JSONDecoder().decode(O.self, from: JSONSerialization.data(withJSONObject: merged))
     }
 
@@ -95,7 +96,7 @@ enum ToolOptionsCoding {
                 }
             }
             if let i = Int(t) { return i }
-            if let d = Double(t.replacingOccurrences(of: ",", with: ".")) { return d }
+            if let d = Double(t.replacingOccurrences(of: ",", with: ".")), d.isFinite { return d }
             return value
         default:
             return value
