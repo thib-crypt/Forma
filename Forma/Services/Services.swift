@@ -86,6 +86,12 @@ final class ServicesProvider: NSObject {
     @objc func imagesToPDF(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         runTool(.imagesToPDF, pboard)
     }
+    @objc func combineVideos(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        runTool(.combineVideos, pboard)
+    }
+    @objc func mergeAudio(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        runTool(.mergeAudio, pboard)
+    }
     private func runTool(_ tool: ToolID, _ pb: NSPasteboard) {
         let urls = fileURLs(pb)
         Task { @MainActor in
