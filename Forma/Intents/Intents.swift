@@ -263,22 +263,24 @@ struct OptimizeClipboardIntent: AppIntent {
     }
 }
 
+/// 10 App Shortcuts at most. Eight are the reference app's (its Assembler des vidéos and Fusionner l'audio aside), plus
+/// Forma's recipes and Drop. Agrandir, Annuler and Presse-papiers stay actions in the Shortcuts app.
 struct FormaShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: ConvertFilesIntent(), phrases: ["Convertir avec \(.applicationName)", "Convert files with \(.applicationName)"],
                     shortTitle: "Convertir", systemImageName: "arrow.triangle.2.circlepath")
         AppShortcut(intent: CompressFilesIntent(), phrases: ["Compresser avec \(.applicationName)", "Compress files with \(.applicationName)"],
                     shortTitle: "Compresser", systemImageName: "arrow.down.right.and.arrow.up.left")
-        AppShortcut(intent: UpscaleImagesIntent(), phrases: ["Agrandir avec \(.applicationName)", "Upscale images with \(.applicationName)"],
-                    shortTitle: "Agrandir", systemImageName: "sparkles")
+        AppShortcut(intent: CropFilesIntent(), phrases: ["Rogner avec \(.applicationName)", "Recadrer des images avec \(.applicationName)"],
+                    shortTitle: "Rogner", systemImageName: "crop")
+        AppShortcut(intent: RemoveBackgroundIntent(), phrases: ["Supprimer l'arrière-plan avec \(.applicationName)", "Détourer des images avec \(.applicationName)"],
+                    shortTitle: "Supprimer l'arrière-plan", systemImageName: "person.and.background.dotted")
+        AppShortcut(intent: AppIconsIntent(), phrases: ["Créer des icônes d'app avec \(.applicationName)", "Faire des icônes avec \(.applicationName)"],
+                    shortTitle: "Icônes d'app", systemImageName: "app.dashed")
         AppShortcut(intent: ApplyRecipeIntent(), phrases: ["Appliquer une recette \(.applicationName)", "Apply a \(.applicationName) recipe"],
                     shortTitle: "Recette", systemImageName: "wand.and.stars")
         AppShortcut(intent: SendToDropIntent(), phrases: ["Envoyer sur Drop avec \(.applicationName)", "Send to Drop with \(.applicationName)"],
                     shortTitle: "Envoyer sur Drop", systemImageName: "arrow.up.circle")
-        AppShortcut(intent: UndoLastBatchIntent(), phrases: ["Annuler le dernier traitement \(.applicationName)", "Undo last \(.applicationName) batch"],
-                    shortTitle: "Annuler", systemImageName: "arrow.uturn.backward")
-        AppShortcut(intent: OptimizeClipboardIntent(), phrases: ["Optimiser le presse-papiers avec \(.applicationName)"],
-                    shortTitle: "Presse-papiers", systemImageName: "doc.on.clipboard")
         AppShortcut(intent: CombinePDFsIntent(), phrases: ["Combiner des PDF avec \(.applicationName)", "Réunir des PDF avec \(.applicationName)"],
                     shortTitle: "Combiner des PDF", systemImageName: "doc.on.doc")
         AppShortcut(intent: SplitPDFIntent(), phrases: ["Diviser un PDF avec \(.applicationName)", "Séparer les pages d'un PDF avec \(.applicationName)"],
