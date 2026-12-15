@@ -369,7 +369,9 @@ enum MediaAssembly {
             pads += soundtrack ? "[v\(segment)][a\(segment)]" : "[v\(segment)]"
             segment += 1
         }
-        graph.append("\(pads)concat=n=\(segment):v=1:a=\(soundtrack ? 1 : 0)[v]" + (soundtrack ? "[a]" : ""))
+        graph.append("\(pads)concat=n=\(segment):v=1:a=\(soundtrack ? 1 : 0)[vc]" + (soundtrack ? "[a]" : ""))
+        // ffmpeg 8 takes the colour tags from the frames, not from -color_primaries: set them on the frames.
+        graph.append("[vc]setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v]")
         args += ["-filter_complex", graph.joined(separator: ";"), "-map", "[v]"]
         if soundtrack { args += ["-map", "[a]"] }
         var tail = soundtrack ? ["-c:a", "aac_at", "-b:a", "192k"] : ["-an"]
