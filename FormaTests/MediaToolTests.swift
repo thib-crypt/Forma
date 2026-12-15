@@ -205,7 +205,7 @@ struct SlideshowGeometryTests {
                                                         overlayInput: 3, duration: 4.5, label: "v1")
         #expect(rounded.contains("[v1b];[v1b][3:v]overlay=0:0:format=auto,format=yuv420p"))
         #expect(SlideshowGeometry.stillsVideoFilter(input: 0, secondsPerImage: 3, duration: 9, label: "v0")
-                .hasPrefix("[0:v]fps=30,tpad=stop_mode=clone:stop_duration=4.000,trim=duration=9.000,"))
+                .hasSuffix("fps=30,tpad=stop_mode=clone:stop_duration=4.000,trim=duration=9.000,setpts=PTS-STARTPTS[v0]"))
         #expect(SlideshowGeometry.clipAudioFilter(input: 2, duration: 4, label: "a1").hasSuffix("apad,atrim=duration=4.000,asetpts=PTS-STARTPTS[a1]"))
         #expect(SlideshowGeometry.silence(duration: 9, label: "a0") == "aevalsrc=0:c=stereo:s=48000:d=9.000,aformat=sample_fmts=fltp:channel_layouts=stereo[a0]")
     }

@@ -527,9 +527,10 @@ enum SlideshowGeometry {
     /// Video of a run of stills (one concat-demuxer input, each still already drawn on the frame), 30 im/s,
     /// exactly `duration` seconds.
     static func stillsVideoFilter(input: Int, secondsPerImage: Double, duration: Double, label: String) -> String {
-        "[\(input):v]fps=\(frameRate),tpad=stop_mode=clone:stop_duration=\(seconds(secondsPerImage + 1)),"
-            + "trim=duration=\(seconds(duration)),setpts=PTS-STARTPTS,"
-            + "scale=in_range=full:in_color_matrix=bt601:out_range=limited:out_color_matrix=bt709,format=yuv420p,setsar=1[\(label)]"
+        // Colour conversion first, once per still; fps then repeats the converted frames.
+        "[\(input):v]scale=in_range=full:in_color_matrix=bt601:out_range=limited:out_color_matrix=bt709,format=yuv420p,setsar=1,"
+            + "fps=\(frameRate),tpad=stop_mode=clone:stop_duration=\(seconds(secondsPerImage + 1)),"
+            + "trim=duration=\(seconds(duration)),setpts=PTS-STARTPTS[\(label)]"
     }
 
     /// Sound of one clip, brought to 48 kHz stereo and made exactly `duration` seconds (silence after a short track).

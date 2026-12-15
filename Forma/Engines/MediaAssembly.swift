@@ -375,7 +375,7 @@ enum MediaAssembly {
         var tail = soundtrack ? ["-c:a", "aac_at", "-b:a", "192k"] : ["-an"]
         tail += ["-r", "\(SlideshowGeometry.frameRate)", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                  "-movflags", "+faststart", "-max_muxing_queue_size", "4096", "-f", "mp4", out.path]
-        try await encode(args, video: s.codec == .h265 ? .hevc : .h264, tail: tail, duration: total,
+        try await encode(args, video: s.codec == .h265 ? .hevc : .h264Stills, tail: tail, duration: total,
                          progress: { progress(0.15 + 0.85 * $0) })
     }
 
@@ -395,14 +395,18 @@ enum MediaAssembly {
 
     enum VideoEncoder: Sendable {
         case h264, hevc, prores, vp9
+        /// H.264 for a slideshow, x264 first: on frames that mostly repeat it runs 2.4 to 3 times faster than the media
+        /// engine and writes files 3 to 5 times smaller, at the same look (measured, lot 4).
+        case h264Stills
 
         /// Apple's media engine first (as Convertir does), software when it refuses.
         func args(hardware: Bool) -> [String] {
             switch (self, hardware) {
-            case (.h264, true): ["-c:v", "h264_videotoolbox", "-q:v", "70", "-allow_sw", "1", "-realtime", "0", "-profile:v", "high"]
+            case (.h264, true), (.h264Stills, true): ["-c:v", "h264_videotoolbox", "-q:v", "70", "-allow_sw", "1", "-realtime", "0", "-profile:v", "high"]
             case (.hevc, true): ["-c:v", "hevc_videotoolbox", "-q:v", "70", "-allow_sw", "1", "-realtime", "0", "-profile:v", "main", "-tag:v", "hvc1"]
             case (.prores, true): ["-c:v", "prores_videotoolbox", "-profile:v", "2"]
             case (.h264, false): ["-c:v", "libx264", "-crf", "20", "-preset", "fast", "-pix_fmt", "yuv420p"]
+            case (.h264Stills, false): ["-c:v", "libx264", "-crf", "20", "-preset", "veryfast", "-pix_fmt", "yuv420p"]
             case (.hevc, false): ["-c:v", "libx265", "-crf", "22", "-preset", "fast", "-tag:v", "hvc1", "-x265-params", "log-level=error"]
             case (.prores, false): ["-c:v", "prores_ks", "-profile:v", "2", "-vendor", "apl0"]
             case (.vp9, _): ["-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4"]
@@ -411,16 +415,18 @@ enum MediaAssembly {
     }
 
     /// Encodes with VideoToolbox, then once more in software if the hardware encoder fails (busy, size it refuses).
+    /// `.h264Stills` goes the other way round: x264 first, the media engine if x264 fails.
     private static func encode(_ head: [String], video: VideoEncoder, tail: [String], duration: Double,
                                progress: @escaping @Sendable (Double) -> Void) async throws {
+        let hardwareFirst = video != .h264Stills
         do {
-            try await ffmpeg(head + video.args(hardware: true) + tail, duration: duration, progress: progress)
+            try await ffmpeg(head + video.args(hardware: hardwareFirst) + tail, duration: duration, progress: progress)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             if video == .vp9 || Task.isCancelled { throw error }
             progress(0)
-            try await ffmpeg(head + video.args(hardware: false) + tail, duration: duration, progress: progress)
+            try await ffmpeg(head + video.args(hardware: !hardwareFirst) + tail, duration: duration, progress: progress)
         }
     }
 
