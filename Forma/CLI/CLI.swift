@@ -4,7 +4,8 @@ import AppKit
 /// `forma` command-line interface (the app binary itself, symlinked into /usr/local/bin).
 enum CLI {
     static let commands: Set<String> = ["convert", "compress", "upscale", "formats", "tools", "help", "--help", "-h", "--version", "version", "info", "history", "undo", "optimize", "request", "run", "finder", "drop",
-                                          "combine-pdfs", "split-pdf", "organize-pages", "images-to-pdf"]
+                                          "combine-pdfs", "split-pdf", "organize-pages", "images-to-pdf",
+                                          "combine-videos", "merge-audio", "split-chapters", "slideshow"]
 
     static func shouldHandle(_ args: [String]) -> Bool {
         guard args.count > 1 else { return false }
@@ -36,6 +37,7 @@ enum CLI {
         case "finder": return finder(rest)
         case "drop": return drop(rest)
         case let c where toolCommands[c] != nil: return tool(toolCommands[c]!, rest)
+        case let c where mediaCommands[c] != nil: return media(mediaCommands[c]!, rest)
         case "info":
             for p in rest {
                 let u = URL(fileURLWithPath: p)
@@ -620,6 +622,24 @@ enum CLI {
       forma images-to-pdf <images…> [--page-size fit|a4|letter|210x297mm] [--quality 40-100] [--password <mdp>]
                                une page par image : « <première image>.pdf »
       Ces commandes acceptent aussi --overwrite, --json et --quiet. Les résultats vont dans l'historique.
+
+    OUTILS AUDIO ET VIDÉO
+      forma combine-videos <vidéos…> [--format keep|mp4|mov|mkv] [--name <nom>] [-o <fichier|dossier>]
+                               une seule vidéo dans l'ordre donné : « <première> (combiné).<ext> ».
+                               Copie sans perte si codec, définition et cadence sont identiques, sinon tout est
+                               mis au format du premier clip et ré-encodé.
+      forma merge-audio <fichiers…> [--chapters] [--format keep|m4b|m4a|mp3|flac|wav] [--name <nom>]
+                               un seul fichier : « <premier> (fusionné).<ext> », sans perte si les fichiers se
+                               ressemblent ; --chapters ajoute un chapitre par fichier (en M4B : un livre audio)
+      forma split-chapters <livres audio…> [--format keep|m4a|m4b|mp3|flac|wav] [-o <dossier>]
+                               un fichier par chapitre : « <livre> - 01 - <titre>.<ext> », titre et piste tagués ;
+                               un fichier sans chapitres est signalé et ignoré
+      forma slideshow <images et vidéos…> [--duration 3] [--resolution 720p|1080p|4k|match] [--aspect 16:9]
+                      [--fit fit|fill] [--margin 0-40] [--corner-radius 0-50] [--background #RRGGBB]
+                      [--codec h264|hevc] [--mute] [--trim DÉBUT:FIN]… [--name <nom>] [-o <fichier|dossier>]
+                               un film MP4 à 30 im/s : « <premier> (diaporama).mp4 ». Sans --aspect, 16:9 tourné
+                               dans le sens de la plupart des fichiers ; --trim une fois vaut pour toutes les vidéos.
+      Ces commandes acceptent aussi --overwrite, --json et --quiet. Il faut FFmpeg (brew install ffmpeg).
 
     RECETTES & INTÉGRATION FINDER
       forma run <recette> <fichiers…> [--json]   applique une recette (forma run --list)
