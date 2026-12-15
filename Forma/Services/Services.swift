@@ -66,8 +66,35 @@ enum CLIInstaller {
 // MARK: - Finder Services (right-click → Services)
 
 final class ServicesProvider: NSObject {
+    /// « Ajouter » opens the window on the tool that takes the files (the open one if it does, otherwise Convertir).
     @objc func addFiles(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
-        handle(pboard, mode: nil, start: false)
+        let urls = fileURLs(pboard)
+        Task { @MainActor in
+            guard !urls.isEmpty else { NSSound.beep(); return }
+            LaunchContext.becomeInteractive()
+            AppDelegate.showMainWindow()
+            let model = AppModel.shared
+            let files = Pipeline.expand(urls)
+            let tool = !files.isEmpty && files.allSatisfy(model.tool.takes) ? model.tool : .convert
+            if model.drop(urls, on: tool) == 0 { Toast.show("Aucun fichier compatible dans la sélection", symbol: "exclamationmark.triangle") }
+        }
+    }
+    /// Tools run in the background (`RequestAction.tool`), without a window, in Finder name order.
+    @objc func combinePDFs(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        runTool(.combinePDFs, pboard)
+    }
+    @objc func imagesToPDF(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        runTool(.imagesToPDF, pboard)
+    }
+    private func runTool(_ tool: ToolID, _ pb: NSPasteboard) {
+        let urls = fileURLs(pb)
+        Task { @MainActor in
+            guard !urls.isEmpty else { NSSound.beep(); return }
+            JobCenter.shared.submit(.tool(tool, source: .service, paths: urls.map(\.path)))
+        }
+    }
+    private func fileURLs(_ pb: NSPasteboard) -> [URL] {
+        (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
     }
     @objc func convertFiles(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         handle(pboard, mode: .convert, start: true)
