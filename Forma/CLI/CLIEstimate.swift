@@ -102,7 +102,7 @@ extension CLI {
         return 0
     }
 
-    /// The real result's size, produced in a temporary folder and deleted.
+    /// The real result's size: the result is written to the system's temp folder, measured, then deleted.
     private static func actualSize(_ input: URL, mode: ProcessMode, snapshot: ProcessingSnapshot, format override: FormatDescriptor?) async throws -> Int64? {
         let cls = FileDetection.classify(input)
         guard let kind = cls.mediaKind, let format = override ?? snapshot.target(for: input, kind: kind, mode: mode) else { return nil }
@@ -113,11 +113,15 @@ extension CLI {
         switch kind {
         case .image:
             let job = ImageEngine.Job(input: input, inputClass: cls, format: format, settings: snapshot.resolvedImage, mode: mode, compress: compress, near: dir)
-            return try await ImageEngine.process(job, progress: { _ in }).reduce(Int64(0)) { $0 + $1.url.fileSize }
+            let produced = try await ImageEngine.process(job, progress: { _ in })
+            defer { produced.forEach { try? FileManager.default.removeItem(at: $0.url) } }
+            return produced.reduce(Int64(0)) { $0 + $1.url.fileSize }
         case .video, .audio:
             let job = MediaEngine.Job(input: input, inputKind: kind, format: format, video: snapshot.video, audio: snapshot.audio,
                                       image: snapshot.resolvedImage, mode: mode, compress: compress, near: dir)
-            return try await MediaEngine.process(job, progress: { _ in }).fileSize
+            let out = try await MediaEngine.process(job, progress: { _ in })
+            defer { try? FileManager.default.removeItem(at: out) }
+            return out.fileSize
         default:
             return nil
         }
