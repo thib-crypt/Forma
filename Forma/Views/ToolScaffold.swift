@@ -199,14 +199,17 @@ struct ToolOptionsButton<Content: View>: View {
 
     var body: some View {
         Button { shown.toggle() } label: {
-            HStack(spacing: 6) {
+            // The summary only shows when the bar has room for it; the icon alone otherwise.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    Image(systemName: "slider.horizontal.3")
+                    Text(summary).lineLimit(1).fixedSize()
+                }
                 Image(systemName: "slider.horizontal.3")
-                Text(summary).lineLimit(1).truncationMode(.tail)
             }
-            .frame(maxWidth: 260)
         }
         .buttonStyle(.glass)
-        .help("Options de l'outil")
+        .help(summary.isEmpty ? "Options de l'outil" : "Options de l'outil : \(summary)")
         .popover(isPresented: $shown, arrowEdge: .top) { content }
     }
 }

@@ -109,7 +109,8 @@ final class WindowRouter: NSObject, NSWindowDelegate {
                          backing: .buffered, defer: false)
         w.contentViewController = host
         w.identifier = NSUserInterfaceItemIdentifier(kind.rawValue)
-        w.title = kind.title
+        // The main window is titled after the open tool (then kept in step by the view's navigationTitle).
+        w.title = kind == .main ? AppModel.shared.tool.label : kind.title
         w.toolbarStyle = .unified
         w.titleVisibility = .visible
         w.isReleasedWhenClosed = false
