@@ -1,28 +1,17 @@
 import Foundation
 import ImageIO
 
-/// File-name patterns: {original} {date} {datetime} {year} {month} {day} {time} {camera} {width} {height} {format} {index}
+/// File-name patterns: {original} {date} {datetime} {year} {month} {day} {time} {camera} {iso} {width} {height} {format}
+/// {index} {sequence} {sequence:N} {sequence:N+k}. The rendering itself is `NamingTokens` (shared, tested).
 enum NamePattern {
-    static let tokens: [(token: String, help: String)] = [
-        ("{original}", "Nom d'origine"), ("{date}", "Date (AAAA-MM-JJ)"), ("{datetime}", "Date et heure"),
-        ("{year}", "Année"), ("{month}", "Mois"), ("{day}", "Jour"), ("{time}", "Heure (HH-mm-ss)"),
-        ("{camera}", "Appareil photo"), ("{width}", "Largeur"), ("{height}", "Hauteur"),
-        ("{format}", "Format de sortie"), ("{index}", "Numéro dans le lot"),
-    ]
+    static var tokens: [(token: String, help: String)] { NamingTokens.catalog }
 
-    struct Context {
-        var original: String
-        var date: Date
-        var camera: String?
-        var width: Int?
-        var height: Int?
-        var format: String
-        var index: Int
-    }
+    typealias Context = NamingTokens.Values
 
     static func context(for url: URL, format: FormatDescriptor, index: Int) -> Context {
         var date = (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
         var camera: String?
+        var iso: Int?
         var w: Int?, h: Int?
         if let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
            let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
@@ -31,32 +20,19 @@ enum NamePattern {
             if let tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
                 camera = (tiff[kCGImagePropertyTIFFModel] as? String)?.trimmingCharacters(in: .whitespaces)
             }
-            if let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any],
-               let s = exif[kCGImagePropertyExifDateTimeOriginal] as? String {
-                let f = DateFormatter(); f.dateFormat = "yyyy:MM:dd HH:mm:ss"; f.locale = Locale(identifier: "en_US_POSIX")
-                if let d = f.date(from: s) { date = d }
+            if let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+                if let s = exif[kCGImagePropertyExifDateTimeOriginal] as? String {
+                    let f = DateFormatter(); f.dateFormat = "yyyy:MM:dd HH:mm:ss"; f.locale = Locale(identifier: "en_US_POSIX")
+                    if let d = f.date(from: s) { date = d }
+                }
+                iso = (exif[kCGImagePropertyExifISOSpeedRatings] as? [NSNumber])?.first?.intValue
             }
         }
-        return Context(original: url.deletingPathExtension().lastPathComponent, date: date, camera: camera,
+        return Context(original: url.deletingPathExtension().lastPathComponent, date: date, camera: camera, iso: iso,
                        width: w, height: h, format: format.ext, index: index)
     }
 
-    static func render(_ pattern: String, _ c: Context) -> String {
-        func f(_ s: String) -> String { let d = DateFormatter(); d.dateFormat = s; return d.string(from: c.date) }
-        var out = pattern.isEmpty ? "{original}" : pattern
-        let map: [String: String?] = [
-            "{original}": c.original, "{date}": f("yyyy-MM-dd"), "{datetime}": f("yyyy-MM-dd_HH-mm-ss"),
-            "{year}": f("yyyy"), "{month}": f("MM"), "{day}": f("dd"), "{time}": f("HH-mm-ss"),
-            "{camera}": c.camera, "{width}": c.width.map(String.init), "{height}": c.height.map(String.init),
-            "{format}": c.format, "{index}": String(format: "%03d", c.index),
-        ]
-        for (k, v) in map { out = out.replacingOccurrences(of: k, with: v ?? "") }
-        // Unknown tokens are removed.
-        out = out.replacingOccurrences(of: #"\{[a-z]+\}"#, with: "", options: .regularExpression)
-        out = out.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-        out = out.trimmingCharacters(in: CharacterSet(charactersIn: " _-."))
-        return out.isEmpty ? c.original : out
-    }
+    static func render(_ pattern: String, _ c: Context) -> String { NamingTokens.render(pattern, c) }
 }
 
 enum OutputResolver {
@@ -116,12 +92,38 @@ enum OutputResolver {
         return dir.appendingPathComponent("forma-\(UUID().uuidString)").appendingPathExtension(ext)
     }
 
+    /// « Garder les dates d'origine »: creation, modification and « date d'ajout » of `src` given to `dst`.
     static func copyDates(from src: URL, to dst: URL) {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: src.path) else { return }
+        copyDates(attrs, added: addedDate(src), to: dst)
+    }
+
+    /// Same, from attributes read before the source moved (compression that replaces the original).
+    static func copyDates(_ attrs: [FileAttributeKey: Any], added: Date?, to dst: URL) {
         var keep: [FileAttributeKey: Any] = [:]
         if let c = attrs[.creationDate] { keep[.creationDate] = c }
         if let m = attrs[.modificationDate] { keep[.modificationDate] = m }
         try? FileManager.default.setAttributes(keep, ofItemAtPath: dst.path)
+        if let added { setAddedDate(added, of: dst) }
+    }
+
+    static func addedDate(_ url: URL) -> Date? {
+        var u = url
+        u.removeAllCachedResourceValues()
+        return (try? u.resourceValues(forKeys: [.addedToDirectoryDateKey]))?.addedToDirectoryDate
+    }
+
+    /// The Finder's « Date d'ajout » (ATTR_CMN_ADDEDTIME), which FileManager cannot set.
+    static func setAddedDate(_ date: Date, of url: URL) {
+        var list = attrlist()
+        list.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+        list.commonattr = attrgroup_t(ATTR_CMN_ADDEDTIME)
+        let t = date.timeIntervalSince1970
+        var ts = timespec(tv_sec: Int(t.rounded(.down)), tv_nsec: Int((t - t.rounded(.down)) * 1_000_000_000))
+        _ = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else { return -1 }
+            return setattrlist(path, &list, &ts, MemoryLayout<timespec>.size, 0)
+        }
     }
 }
 

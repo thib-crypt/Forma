@@ -254,6 +254,8 @@ final class RequestRouter {
 @Observable
 final class SettingsNavigation {
     static let shared = SettingsNavigation()
-    enum Tab: String, Hashable { case general, images, video, audio, output, automation, clipboard, finder, drop, presets, engines }
+    enum Tab: String, Hashable { case general, images, video, audio, output, automation, clipboard, finder, drop, presets, engines
+        case watermark, about
+    }
     var tab: Tab = .general
 }

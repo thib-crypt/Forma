@@ -42,7 +42,7 @@ struct FileRow: View {
     @State private var hovering = false
 
     private var target: FormatDescriptor? {
-        if let o = item.targetOverride { return FormatCatalog.format(o) }
+        if let o = item.overrideFormat { return o }
         return store.prefs.processing.target(for: item.url, kind: item.kind, mode: model.mode)
     }
 
@@ -164,6 +164,7 @@ struct StatusView: View {
 
 struct FormatOverrideMenu: View {
     @Environment(PreferencesStore.self) private var store
+    @Environment(AppModel.self) private var model
     let item: FileItem
     @State private var show = false
     var body: some View {
@@ -183,7 +184,7 @@ struct FormatOverrideMenu: View {
         .popover(isPresented: $show, arrowEdge: .bottom) {
             FormatPicker(kind: item.kind, selection: Binding(
                 get: { item.targetOverride ?? "" },
-                set: { item.targetOverride = $0.isEmpty ? nil : $0; show = false }
+                set: { item.targetOverride = $0.isEmpty ? nil : $0; model.rememberFormat(item.targetOverride, for: [item]); show = false }
             ), allowAuto: true)
         }
     }

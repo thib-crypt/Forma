@@ -120,7 +120,7 @@ enum MediaEngine {
               case .video(let container, let forcedV, let forcedA, let extra) = job.format.writer,
               let vcodec = info.videoCodec, job.video.resolution == .original, job.video.frameRate == nil,
               job.video.playbackSpeed == 1, job.video.trimStart == nil, job.video.trimEnd == nil,
-              !job.video.burnSubtitles, !(job.image.watermark.enabled && job.image.watermark.applyToVideos) else { return nil }
+              !job.video.burnSubtitles, job.image.watermark.resolved?.applyToVideos != true else { return nil }
         if let forcedV, normalizedCodec(forcedV) != vcodec { return nil }
         let ok: [String: Set<String>] = [
             "mp4": ["h264", "hevc", "av1", "mpeg4"], "mov": ["h264", "hevc", "prores", "mpeg4", "mjpeg"], "ipod": ["h264", "hevc"],
@@ -137,7 +137,7 @@ enum MediaEngine {
         else if let a = info.audioCodec, c == "matroska" || audioOK[c]?.contains(a) == true { args += ["-c:a", "copy"] }
         else { args += audioCodecArgs(defaultAudio(container: c, forced: forcedA), settings: job.audio, bitrate: job.video.audioBitrate) }
         if vcodec == "hevc" && ["mp4", "mov", "ipod"].contains(c) { args += ["-tag:v", "hvc1"] }
-        args += ["-map_metadata", job.image.metadata == .stripAll ? "-1" : "0"]
+        args += metadataArgs(job.image)
         args += extra.filter { $0 != "-tag:v" && $0 != "hvc1" }
         args += ["-f", c, out.path]
         return args
@@ -165,14 +165,17 @@ enum MediaEngine {
             return a
 
         case .audio(let codec, let muxer, let extra):
-            // Cover art: keep embedded, or pick cover.jpg/folder.jpg from the folder.
-            let coverCapable = ["MP3", "M4A", "AAC", "ALAC", "M4R", "FLAC"].contains(job.format.id)
+            // Cover art: keep the embedded one, or take the first listed file of the source folder (cover.jpg…).
+            // With « ignorer si déjà présente » off, the folder's picture replaces the embedded one.
+            let coverCapable = CoverArtNames.formats.contains(job.format.id)
+            let hasArt = info.hasCoverArt && !isVideoIn
             var coverInput: Int?
-            if coverCapable && !info.hasCoverArt && job.audio.embedCoverArt, let cover = folderCover(near: job.input) {
+            if coverCapable, job.audio.embedCoverArt, !hasArt || !job.audio.skipIfArtwork,
+               let cover = folderCover(near: job.input, names: CoverArtNames.parse(job.audio.coverArtNames)) {
                 a += ["-i", cover.path]; coverInput = inputCount; inputCount += 1
             }
             a += ["-map", "0:a:0"]
-            if coverCapable && info.hasCoverArt && !isVideoIn {
+            if coverCapable && hasArt && coverInput == nil {
                 a += ["-map", "0:v?", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
             } else if let ci = coverInput {
                 a += ["-map", "\(ci):v", "-c:v", job.format.id == "FLAC" ? "png" : "mjpeg", "-disposition:v:0", "attached_pic"]
@@ -187,7 +190,7 @@ enum MediaEngine {
             if let sr = job.audio.sampleRate { a += ["-ar", "\(sr)"] }
             else if codec == "libopus" { a += ["-ar", "48000"] }
             if job.audio.effectiveMono { a += ["-ac", "1"] }
-            a += ["-map_metadata", job.image.metadata == .stripAll ? "-1" : "0"]
+            a += metadataArgs(job.image)
             a += extra
             if let muxer { a += ["-f", muxer] }
             a += [out.path]
@@ -199,8 +202,9 @@ enum MediaEngine {
             var subInput: Int?
             if let sub, !job.video.burnSubtitles { a += ["-i", sub.path]; subInput = inputCount; inputCount += 1 }
             var wmInput: Int?
-            if job.image.watermark.enabled, job.image.watermark.applyToVideos, let p = job.image.watermark.imagePath {
-                a += ["-i", p]; wmInput = inputCount; inputCount += 1
+            let mark = job.image.watermark.resolved.flatMap { $0.applyToVideos ? $0 : nil }
+            if let mark, FileManager.default.fileExists(atPath: mark.imagePath) {
+                a += ["-i", mark.imagePath]; wmInput = inputCount; inputCount += 1
             }
 
             // Video filters
@@ -212,11 +216,19 @@ enum MediaEngine {
             let codecName = videoEncoder(job: job, forced: forcedV, hardware: hardware)
             if codecName == "libx264" || codecName == "h264_videotoolbox" || codecName == "mpeg2video" || codecName == "wmv2" { vf.append("format=yuv420p") }
 
-            if let wi = wmInput {
-                let w = job.image.watermark
+            if let wi = wmInput, let w = mark {
                 let base = vf.isEmpty ? "[0:v]null" : "[0:v]" + vf.joined(separator: ",")
                 let (x, y) = overlayPosition(w)
-                let fc = "\(base)[base];[\(wi):v]format=rgba,colorchannelmixer=aa=\(w.opacity)[wm0];[wm0][base]scale2ref=w=main_w*\(w.relativeSize):h=ow/mdar[wm][b2];[b2][wm]overlay=\(x):\(y)[vout]"
+                let alpha = "[\(wi):v]format=rgba,colorchannelmixer=aa=\(w.opacity)[wm0]"
+                let fc: String
+                if let scale = w.scale {
+                    // In scale2ref, iw / ih are the video's (the reference) and mdar the watermark's own aspect ratio:
+                    // a share of the video's height (or width), never distorted.
+                    let size = w.scaleBase == .height ? "w=oh*mdar:h=ih*\(scale)" : "w=iw*\(scale):h=ow/mdar"
+                    fc = "\(base)[base];\(alpha);[wm0][base]scale2ref=\(size)[wm][b2];[b2][wm]overlay=\(x):\(y)[vout]"
+                } else {
+                    fc = "\(base)[base];\(alpha);[base][wm0]overlay=\(x):\(y)[vout]"
+                }
                 a += ["-filter_complex", fc, "-map", "[vout]"]
             } else {
                 a += ["-map", "0:v:0"]
@@ -238,7 +250,7 @@ enum MediaEngine {
                 let sc = ["mp4": "mov_text", "mov": "mov_text", "ipod": "mov_text", "matroska": "srt", "webm": "webvtt"][container ?? ""]
                 if let sc { a += ["-map", "\(si):s", "-c:s", sc] }
             }
-            a += ["-map_metadata", job.image.metadata == .stripAll ? "-1" : "0", "-max_muxing_queue_size", "4096"]
+            a += metadataArgs(job.image) + ["-max_muxing_queue_size", "4096"]
             if (codecName.contains("hevc") || codecName == "libx265"), ["mp4", "mov", "ipod"].contains(container ?? "") { a += ["-tag:v", "hvc1"] }
             a += extra.filter { $0 != "-tag:v" && $0 != "hvc1" }
             if let container { a += ["-f", container] }
@@ -345,20 +357,36 @@ enum MediaEngine {
         }
     }
 
-    static func overlayPosition(_ w: WatermarkSettings) -> (String, String) {
-        let m = "min(main_w\\,main_h)*\(w.margin)"
-        let x: String, y: String
-        switch w.position {
-        case .topLeft, .left, .bottomLeft: x = m
-        case .top, .center, .bottom, .tiled: x = "(main_w-overlay_w)/2"
-        default: x = "main_w-overlay_w-\(m)"
+    /// Overlay position of a library watermark (a tiled one is centered in videos).
+    static func overlayPosition(_ w: WatermarkPreset) -> (String, String) {
+        let mx: String, my: String
+        switch w.marginUnit {
+        case .pixels: mx = "\(Int(w.marginX.rounded()))"; my = "\(Int(w.marginY.rounded()))"
+        case .percent: mx = "min(main_w\\,main_h)*\(w.marginX / 100)"; my = "min(main_w\\,main_h)*\(w.marginY / 100)"
         }
-        switch w.position {
-        case .topLeft, .top, .topRight: y = m
-        case .left, .center, .right, .tiled: y = "(main_h-overlay_h)/2"
-        default: y = "main_h-overlay_h-\(m)"
-        }
+        let column = w.tiled ? 1 : w.anchor.column, row = w.tiled ? 1 : w.anchor.row
+        let x = column == 0 ? mx : column == 1 ? "(main_w-overlay_w)/2" : "main_w-overlay_w-\(mx)"
+        let y = row == 0 ? my : row == 1 ? "(main_h-overlay_h)/2" : "main_h-overlay_h-\(my)"
         return (x, y)
+    }
+
+    /// Metadata of audio and video: everything, nothing, or everything but the categories left out
+    /// (position, date, camera are blanked; the other categories have no equivalent in these files).
+    static func metadataArgs(_ s: ImageSettings) -> [String] {
+        if s.metadata == .stripAll { return ["-map_metadata", "-1"] }
+        var a = ["-map_metadata", "0"]
+        guard s.metadata == .keepEssential || s.metadata == .custom else { return a }
+        if !s.keeps(.location) {
+            a += ["-metadata", "location=", "-metadata", "location-eng=", "-metadata", "com.apple.quicktime.location.ISO6709="]
+        }
+        if !s.keeps(.dateTime) {
+            a += ["-metadata", "creation_time=", "-metadata", "date=", "-metadata", "com.apple.quicktime.creationdate="]
+        }
+        if !s.keeps(.camera) {
+            a += ["-metadata", "com.apple.quicktime.make=", "-metadata", "com.apple.quicktime.model=",
+                  "-metadata", "com.apple.quicktime.software="]
+        }
+        return a
     }
 
     static func sidecarSubtitle(for url: URL) -> URL? {
@@ -378,15 +406,11 @@ enum MediaEngine {
         return nil
     }
 
-    static func folderCover(near url: URL) -> URL? {
+    /// The first picture of `names` found in the folder of `url` (Settings › Audio › Pochette).
+    static func folderCover(near url: URL, names: [String]) -> URL? {
         let dir = url.deletingLastPathComponent()
-        let fm = FileManager.default
-        for name in ["cover", "folder", "front", "artwork", "album", "Cover", "Folder", "Front", "AlbumArt"] {
-            for ext in ["jpg", "jpeg", "png"] {
-                let c = dir.appendingPathComponent(name).appendingPathExtension(ext)
-                if fm.fileExists(atPath: c.path) { return c }
-            }
-        }
-        return nil
+        let listing = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        return CoverArtNames.find(in: listing, names: names.isEmpty ? CoverArtNames.parse(CoverArtNames.defaultList) : names)
+            .map { dir.appendingPathComponent($0) }
     }
 }

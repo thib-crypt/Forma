@@ -24,6 +24,8 @@ enum ImageEngine {
         var mode: ProcessMode
         var compress: Bool          // apply the compression preset (compress mode, or "compress while converting")
         var near: URL               // volume used for temp files
+        /// Picture of a multi-image source to read (sizes of an .icns / .ico).
+        var frameIndex: Int = 0
     }
 
     typealias Progress = @Sendable (Double) -> Void
@@ -60,6 +62,42 @@ enum ImageEngine {
             return [ProducedFile(url: try await DocumentEngine.imageToPostscript(png, device: device, ext: fmt.ext, near: job.near))]
         }
 
+        // ---- Multi-size icons (.icns, .ico): one size, or all of them ---------------------------
+        if let widths = iconPictureWidths(job), widths.count > 1 {
+            if job.settings.icnsSize == .all {
+                var out: [ProducedFile] = []
+                var done = Set<Int>()
+                for (i, w) in widths.enumerated() where done.insert(w).inserted {   // retina variants repeat a size
+                    try Task.checkCancellation()
+                    var one = job
+                    one.frameIndex = i
+                    guard let decoded = try await decodeToNativeImage(one) else { continue }
+                    let produced = try await encodeImage(decoded.image, sourceProps: decoded.props, job: one, suffix: "-\(w)")
+                    out.append(try await postOptimize(produced, job: one))
+                    progress(0.1 + 0.85 * Double(i + 1) / Double(widths.count))
+                }
+                guard !out.isEmpty else { throw ToolError("Impossible de lire l'icône.") }
+                return out
+            }
+            var one = job
+            one.frameIndex = job.settings.icnsSize.pick(widths) ?? 0
+            return try await rasterPipeline(one, progress: progress)
+        }
+        return try await rasterPipeline(job, progress: progress)
+    }
+
+    /// Pixel widths of the pictures of an .icns / .ico source, in file order (nil for other files).
+    static func iconPictureWidths(_ job: Job) -> [Int]? {
+        guard ["icns", "ico"].contains(job.input.pathExtension.lowercased()),
+              let src = CGImageSourceCreateWithURL(job.input as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let n = CGImageSourceGetCount(src)
+        guard n > 1 else { return nil }
+        return (0..<n).map { i in
+            (CGImageSourceCopyPropertiesAtIndex(src, i, nil) as? [CFString: Any])?[kCGImagePropertyPixelWidth] as? Int ?? 0
+        }
+    }
+
+    static func rasterPipeline(_ job: Job, progress: @escaping Progress) async throws -> [ProducedFile] {
         // ---- Raster pipeline ----------------------------------------------------------------
         progress(0.1)
         guard let decoded = try await decodeToNativeImage(job) else {
@@ -80,6 +118,8 @@ enum ImageEngine {
         var job = job
         job.settings.resizeMode = .none
         job.settings.watermark.enabled = false
+        job.settings.watermark.resolved = nil
+        job.settings.trimBorders = false
         job.compress = false
         job.settings.targetFileSizeKB = nil
         progress(0.03)
@@ -135,35 +175,76 @@ enum ImageEngine {
         return try autoreleasepool { () throws -> Decoded? in
             guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
                   CGImageSourceGetCount(src) > 0 else { return nil }
-            let props = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]) ?? [:]
+            let index = min(max(0, job.frameIndex), CGImageSourceGetCount(src) - 1)
+            var props = (CGImageSourceCopyPropertiesAtIndex(src, index, nil) as? [CFString: Any]) ?? [:]
             let w = props[kCGImagePropertyPixelWidth] as? Int ?? 0
             let h = props[kCGImagePropertyPixelHeight] as? Int ?? 0
             let orientation = props[kCGImagePropertyOrientation] as? Int ?? 1
-            let swap = orientation >= 5 && job.settings.orientation == .autoFix
+            let autoFix = job.settings.effectiveOrientation == .autoFix
+            let swap = orientation >= 5 && autoFix
             let (ow, oh) = swap ? (h, w) : (w, h)
+            let trim = job.settings.trimBorders && job.mode != .upscale
 
-            let target = targetSize(sourceW: ow, sourceH: oh, settings: job.settings, format: job.format, compress: job.compress)
-            let needsTransform = job.settings.orientation == .autoFix && orientation != 1
+            var target = targetSize(sourceW: ow, sourceH: oh, settings: job.settings, format: job.format, compress: job.compress)
+            let needsTransform = autoFix && orientation != 1
             let maxSide = max(target.drawW, target.drawH)
-            let isDownscale = maxSide > 0 && maxSide < max(ow, oh)
+            // Trimming needs every pixel: the resize comes after, from the trimmed size.
+            let isDownscale = !trim && maxSide > 0 && maxSide < max(ow, oh)
 
             var image: CGImage?
             if isDownscale || needsTransform || job.inputClass == .raw {
                 let opts: [CFString: Any] = [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: job.settings.orientation == .autoFix,
+                    kCGImageSourceCreateThumbnailWithTransform: autoFix,
                     kCGImageSourceThumbnailMaxPixelSize: isDownscale ? maxSide : max(ow, oh, 1),
                     kCGImageSourceShouldCacheImmediately: true,
                 ]
-                image = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+                image = CGImageSourceCreateThumbnailAtIndex(src, index, opts as CFDictionary)
             }
             if image == nil {
-                image = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+                image = CGImageSourceCreateImageAtIndex(src, index, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
             }
             guard var img = image else { return nil }
+            if trim, let cropped = trimBorders(img, fuzzPercent: Double(job.settings.trimFuzzPercent)) {
+                img = cropped
+                target = targetSize(sourceW: img.width, sourceH: img.height, settings: job.settings, format: job.format, compress: job.compress)
+            }
+            // The embedded preview follows the source when its category is kept (never when compressing).
+            if !job.compress, job.settings.keeps(.thumbnail), sourceHasThumbnail(url, props: props) {
+                props[embedThumbnailMarker] = true
+            }
             img = try render(img, settings: job.settings, format: job.format, target: target)
             return Decoded(image: img, props: props)
         }
+    }
+
+    /// Whether the source carries an embedded preview. ImageIO's own check also answers yes when it would build one,
+    /// so a JPEG is read: its EXIF preview is a second JPEG (FF D8 FF) at the start of the file.
+    static func sourceHasThumbnail(_ url: URL, props: [CFString: Any]) -> Bool {
+        if let t = props["ThumbnailImages" as CFString] as? [Any], !t.isEmpty { return true }
+        guard ["jpg", "jpeg"].contains(url.pathExtension.lowercased()),
+              let h = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? h.close() }
+        let head = (try? h.read(upToCount: 131_072)) ?? Data()
+        return head.count > 4 && head.dropFirst(2).range(of: Data([0xFF, 0xD8, 0xFF])) != nil
+    }
+
+    /// Set in the source properties when the output should embed a thumbnail (see `outputProperties`).
+    static let embedThumbnailMarker = "FormaEmbedThumbnail" as CFString
+
+    /// « Rogner les bords »: the image without its uniform border, or nil when there is none.
+    static func trimBorders(_ image: CGImage, fuzzPercent: Double) -> CGImage? {
+        let w = image.width, h = image.height
+        guard w > 2, h > 2,
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let data = ctx.data else { return nil }
+        let buffer = UnsafeRawBufferPointer(start: data, count: ctx.bytesPerRow * h)
+        guard let r = EdgeTrimScanner.contentRect(pixels: buffer, width: w, height: h, bytesPerRow: ctx.bytesPerRow,
+                                                  fuzzPercent: fuzzPercent) else { return nil }
+        return image.cropping(to: CGRect(x: r.x, y: r.y, width: r.width, height: r.height))
     }
 
     static func nativeCanRead(_ url: URL) -> Bool {
@@ -230,16 +311,18 @@ enum ImageEngine {
 
     static func render(_ image: CGImage, settings s: ImageSettings, format: FormatDescriptor, target: TargetSize) throws -> CGImage {
         let needsCanvas = target.padded || s.resizeMode == .fill || (target.drawW != image.width || target.drawH != image.height)
-        let needsColor = s.colorSpace != .keep
+        let colorTarget = s.effectiveColorSpace(of: image)
+        let needsColor = colorTarget != .keep
         let hasAlpha = ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
         let needsFlatten = hasAlpha && !format.supportsAlpha
-        let watermark = s.watermark.enabled ? WatermarkCache.image(at: s.watermark.imagePath) : nil
+        let mark = s.watermark.resolved
+        let watermark = mark.flatMap { WatermarkCache.image(at: $0.imagePath) }
         guard needsCanvas || needsColor || needsFlatten || watermark != nil else { return image }
 
         let cw = target.canvasW > 0 ? target.canvasW : image.width
         let ch = target.canvasH > 0 ? target.canvasH : image.height
         let space: CGColorSpace = {
-            if let n = s.colorSpace.cgName, let cs = CGColorSpace(name: n) { return cs }
+            if let n = colorTarget.cgName, let cs = CGColorSpace(name: n) { return cs }
             if let cs = image.colorSpace, cs.model == .rgb || cs.model == .monochrome { return cs }
             return CGColorSpace(name: CGColorSpace.sRGB)!
         }()
@@ -269,37 +352,29 @@ enum ImageEngine {
         let dh = s.resizeMode == .fill ? ch : target.drawH
         let rect = CGRect(x: (cw - dw) / 2, y: (ch - dh) / 2, width: dw, height: dh)
         ctx.draw(image, in: rect)
-        if let watermark { drawWatermark(watermark, in: ctx, size: CGSize(width: cw, height: ch), settings: s.watermark) }
+        if let watermark, let mark { drawWatermark(watermark, in: ctx, size: CGSize(width: cw, height: ch), preset: mark) }
         guard let out = ctx.makeImage() else { throw ToolError("Le rendu de l'image a échoué.") }
         return out
     }
 
-    static func drawWatermark(_ wm: CGImage, in ctx: CGContext, size: CGSize, settings w: WatermarkSettings) {
-        let ww = max(8, size.width * w.relativeSize)
-        let wh = ww * CGFloat(wm.height) / CGFloat(max(1, wm.width))
-        let m = min(size.width, size.height) * w.margin
+    /// Draws a watermark of the library: anchor on a 3 × 3 grid, margins, opacity, size relative to the image (or its own).
+    static func drawWatermark(_ wm: CGImage, in ctx: CGContext, size: CGSize, preset w: WatermarkPreset) {
+        let W = Double(size.width), H = Double(size.height)
+        let (ww, wh) = w.drawSize(imageW: W, imageH: H, markW: Double(wm.width), markH: Double(wm.height))
+        guard ww >= 1, wh >= 1 else { return }
         ctx.saveGState()
         ctx.setAlpha(w.opacity)
-        if w.position == .tiled {
-            var y: CGFloat = m
-            while y < size.height {
-                var x: CGFloat = m
-                while x < size.width { ctx.draw(wm, in: CGRect(x: x, y: y, width: ww, height: wh)); x += ww * 2 }
+        if w.tiled {
+            let (mx, my) = w.margins(imageW: W, imageH: H)
+            var y = my
+            while y < H {
+                var x = mx
+                while x < W { ctx.draw(wm, in: CGRect(x: x, y: y, width: ww, height: wh)); x += ww * 2 }
                 y += wh * 2.5
             }
-        } else {
-            let x: CGFloat, y: CGFloat
-            switch w.position {
-            case .topLeft, .left, .bottomLeft: x = m
-            case .top, .center, .bottom: x = (size.width - ww) / 2
-            default: x = size.width - ww - m
-            }
-            switch w.position {   // CG origin is bottom-left
-            case .topLeft, .top, .topRight: y = size.height - wh - m
-            case .left, .center, .right: y = (size.height - wh) / 2
-            default: y = m
-            }
-            ctx.draw(wm, in: CGRect(x: x, y: y, width: ww, height: wh))
+        } else if let f = w.frame(imageW: W, imageH: H, markW: Double(wm.width), markH: Double(wm.height)) {
+            // The frame is measured from the top left; CG's origin is the bottom left.
+            ctx.draw(wm, in: CGRect(x: f.x, y: H - f.y - f.h, width: f.w, height: f.h))
         }
         ctx.restoreGState()
     }
@@ -314,31 +389,35 @@ enum ImageEngine {
                         kCGImagePropertyIPTCDictionary, kCGImagePropertyExifAuxDictionary, kCGImagePropertyMakerAppleDictionary] {
                 if let v = source[key] { p[key] = v }
             }
-        case .keepEssential:
-            if let exif = source[kCGImagePropertyExifDictionary] as? [CFString: Any] {
-                let keep = [kCGImagePropertyExifDateTimeOriginal, kCGImagePropertyExifDateTimeDigitized, kCGImagePropertyExifLensModel,
-                            kCGImagePropertyExifFNumber, kCGImagePropertyExifExposureTime, kCGImagePropertyExifISOSpeedRatings,
-                            kCGImagePropertyExifFocalLength, kCGImagePropertyExifOffsetTimeOriginal]
-                p[kCGImagePropertyExifDictionary] = exif.filter { keep.contains($0.key) }
-            }
-            if let tiff = source[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
-                let keep = [kCGImagePropertyTIFFMake, kCGImagePropertyTIFFModel, kCGImagePropertyTIFFCopyright,
-                            kCGImagePropertyTIFFArtist, kCGImagePropertyTIFFDateTime]
-                p[kCGImagePropertyTIFFDictionary] = tiff.filter { keep.contains($0.key) }
+        case .keepEssential, .custom:
+            // Each property belongs to one of the 8 categories (`MetadataFilter`).
+            if let dict = (source as NSDictionary) as? [String: Any] {
+                for (k, v) in MetadataFilter.filter(dict, keep: s.metadata.keptCategories(custom: s.metadataKeep)) { p[k as CFString] = v }
             }
         case .stripAll: break
         }
-        if s.orientation == .keepTag, let o = source[kCGImagePropertyOrientation] { p[kCGImagePropertyOrientation] = o }
+        if s.effectiveOrientation == .keepTag, let o = source[kCGImagePropertyOrientation] { p[kCGImagePropertyOrientation] = o }
         else { p[kCGImagePropertyOrientation] = 1
             if var tiff = p[kCGImagePropertyTIFFDictionary] as? [CFString: Any] { tiff[kCGImagePropertyTIFFOrientation] = 1; p[kCGImagePropertyTIFFDictionary] = tiff }
         }
         if let dpi = s.dpi { p[kCGImagePropertyDPIWidth] = dpi; p[kCGImagePropertyDPIHeight] = dpi }
         else if s.metadata != .stripAll { p[kCGImagePropertyDPIWidth] = source[kCGImagePropertyDPIWidth]; p[kCGImagePropertyDPIHeight] = source[kCGImagePropertyDPIHeight] }
+        if source[embedThumbnailMarker] != nil { p[kCGImageDestinationEmbedThumbnail] = true }
+        // Copyright: written even when the metadata is removed.
         if s.copyrightEnabled {
             var tiff = (p[kCGImagePropertyTIFFDictionary] as? [CFString: Any]) ?? [:]
             var iptc = (p[kCGImagePropertyIPTCDictionary] as? [CFString: Any]) ?? [:]
             if !s.copyright.isEmpty { tiff[kCGImagePropertyTIFFCopyright] = s.copyright; iptc[kCGImagePropertyIPTCCopyrightNotice] = s.copyright }
             if !s.artist.isEmpty { tiff[kCGImagePropertyTIFFArtist] = s.artist; iptc[kCGImagePropertyIPTCByline] = [s.artist] }
+            if !s.copyrightCredit.isEmpty { iptc[kCGImagePropertyIPTCCredit] = s.copyrightCredit }
+            if !s.copyrightContact.isEmpty {
+                // ImageIO writes the IPTC « Contact » field only through the creator's contact info (XMP).
+                let c = s.copyrightContact.trimmingCharacters(in: .whitespaces)
+                let key = c.contains("@") ? kCGImagePropertyIPTCContactInfoEmails
+                    : (c.hasPrefix("http") || c.hasPrefix("www.") || (c.contains(".") && !c.contains(" "))) ? kCGImagePropertyIPTCContactInfoWebURLs
+                    : kCGImagePropertyIPTCContactInfoPhones
+                iptc[kCGImagePropertyIPTCCreatorContactInfo] = [key: c]
+            }
             p[kCGImagePropertyTIFFDictionary] = tiff; p[kCGImagePropertyIPTCDictionary] = iptc
         }
         if let q = quality, !lossless { p[kCGImageDestinationLossyCompressionQuality] = Double(q) / 100 }
@@ -395,7 +474,7 @@ enum ImageEngine {
             defer { try? FileManager.default.removeItem(at: tiff) }
             let out = OutputResolver.tempURL(ext: "webp", near: job.near)
             if Tool.cwebp.isAvailable {
-                var args = ["-quiet", "-mt", "-m", "\(min(6, max(0, job.settings.effort - 3)))", "-metadata", job.settings.metadata == .stripAll ? "none" : "all"]
+                var args = ["-quiet", "-mt", "-m", "\(min(6, max(0, job.settings.effort - 3)))", "-metadata", job.settings.stripsEverything ? "none" : "all"]
                 if let t = job.settings.targetFileSizeKB, job.compress { args += ["-size", "\(t * 1024)", "-pass", "6"] }
                 else if !job.compress && q >= 100 { args += ["-lossless"] }
                 else { args += ["-q", "\(q)", "-alpha_q", "\(min(100, q + 10))", "-sharp_yuv"] }
@@ -409,7 +488,8 @@ enum ImageEngine {
         case .jxl:
             let out = OutputResolver.tempURL(ext: "jxl", near: job.near)
             // Lossless JPEG → JXL transcoding (~20 % smaller, bit-exact) when nothing alters the pixels.
-            let untouched = job.settings.resizeMode == .none && !job.settings.watermark.enabled && job.settings.colorSpace == .keep && !job.compress
+            let untouched = job.settings.resizeMode == .none && job.settings.watermark.resolved == nil && job.settings.colorSpace == .keep
+                && !job.compress && !job.settings.trimBorders
             if Tool.cjxl.isAvailable, untouched, ["jpg", "jpeg"].contains(job.input.pathExtension.lowercased()) {
                 try await ProcessRunner.check(.cjxl, [job.input.path, out.path, "--lossless_jpeg=1", "-e", "\(min(9, job.settings.effort))", "--quiet"])
                 return ProducedFile(url: out, suffix: suffix)
@@ -433,7 +513,7 @@ enum ImageEngine {
             defer { try? FileManager.default.removeItem(at: tiff) }
             let out = OutputResolver.tempURL(ext: fmt.ext, near: job.near)
             var args = [tiff.path]
-            if job.settings.metadata == .stripAll { args += ["-strip"] }
+            if job.settings.stripsEverything { args += ["-strip"] }
             if fmt.supportsQuality { args += ["-quality", "\(q)"] }
             if ["PBM", "XBM", "WBMP", "FAX"].contains(fmt.id) { args += ["-threshold", "50%"] }
             if fmt.id == "PTIF" { args += ["-define", "tiff:tile-geometry=256x256"] }
@@ -568,12 +648,12 @@ enum ImageEngine {
             if job.settings.lossyPNG, job.settings.quality() < 95, Tool.pngquant.isAvailable {
                 let q = job.settings.quality()
                 let r = try await ProcessRunner.run(Tool.pngquant.path!, ["--quality=\(max(0, q - 20))-\(q)", "--speed", "3", "--force",
-                                                                         "--skip-if-larger", "--ext", ".png", job.settings.metadata == .stripAll ? "--strip" : "--force", "--", url.path])
+                                                                         "--skip-if-larger", "--ext", ".png", job.settings.stripsEverything ? "--strip" : "--force", "--", url.path])
                 _ = r // 98/99 = quality too low / larger: keep the lossless file
             }
             if Tool.oxipng.isAvailable {
                 var args = ["-o", "3", "-q", "--fast"]
-                args += job.settings.metadata == .stripAll ? ["--strip", "all"] : ["--strip", "safe"]
+                args += job.settings.stripsEverything ? ["--strip", "all"] : ["--strip", "safe"]
                 try? await ProcessRunner.check(.oxipng, args + [url.path], timeout: 300)
             } else if Tool.magick.isAvailable && !Tool.pngquant.isAvailable {
                 let tmp = OutputResolver.tempURL(ext: "png", near: job.near)
@@ -586,7 +666,7 @@ enum ImageEngine {
             if job.settings.useMozJPEG, let cjpeg = Tool.mozjpeg.path {
                 let jpegtran = URL(fileURLWithPath: cjpeg).deletingLastPathComponent().appendingPathComponent("jpegtran").path
                 let tmp = OutputResolver.tempURL(ext: "jpg", near: job.near)
-                let r = try await ProcessRunner.run(jpegtran, ["-copy", job.settings.metadata == .stripAll ? "none" : "all", "-optimize",
+                let r = try await ProcessRunner.run(jpegtran, ["-copy", job.settings.stripsEverything ? "none" : "all", "-optimize",
                                                                job.settings.progressiveJPEG ? "-progressive" : "-optimize", "-outfile", tmp.path, url.path])
                 if r.status == 0, tmp.fileSize > 0, tmp.fileSize < url.fileSize { _ = try? FileManager.default.replaceItemAt(url, withItemAt: tmp) }
                 else { try? FileManager.default.removeItem(at: tmp) }

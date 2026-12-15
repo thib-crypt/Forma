@@ -504,6 +504,8 @@ enum OfficeEngine {
         }
         var s = settings
         s.watermark.enabled = false
+        s.watermark.resolved = nil
+        s.trimBorders = false
         s.targetFileSizeKB = nil
         s.metadata = .stripAll
         s.upscale = false

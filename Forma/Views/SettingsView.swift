@@ -9,18 +9,22 @@ struct SettingsPage {
     let symbol: String
     let content: AnyView
 
+    /// Forma 2.0: the reference order (Général, Images, Audio, Vidéo, Filigrane, Sortie, Dossiers, À propos), with
+    /// Forma's own tabs (Presse-papiers, Finder, Drop, Préréglages, Moteurs) before « À propos ».
     @MainActor static let all: [SettingsPage] = [
         .init(tab: .general, label: "Général", symbol: "gearshape", content: AnyView(GeneralSettings())),
         .init(tab: .images, label: "Images", symbol: "photo", content: AnyView(ImageSettingsView())),
-        .init(tab: .video, label: "Vidéo", symbol: "film", content: AnyView(VideoSettingsView())),
         .init(tab: .audio, label: "Audio", symbol: "waveform", content: AnyView(AudioSettingsView())),
-        .init(tab: .output, label: "Sortie", symbol: "folder", content: AnyView(OutputSettingsView())),
-        .init(tab: .automation, label: "Automatisation", symbol: "bolt.horizontal", content: AnyView(AutomationSettings())),
+        .init(tab: .video, label: "Vidéo", symbol: "film", content: AnyView(VideoSettingsView())),
+        .init(tab: .watermark, label: "Filigrane", symbol: "signature", content: AnyView(WatermarkSettingsView())),
+        .init(tab: .output, label: "Sortie", symbol: "square.and.arrow.down.on.square", content: AnyView(OutputSettingsView())),
+        .init(tab: .automation, label: "Dossiers", symbol: "folder.badge.gearshape", content: AnyView(AutomationSettings())),
         .init(tab: .clipboard, label: "Presse-papiers", symbol: "doc.on.clipboard", content: AnyView(ClipboardSettingsView())),
         .init(tab: .finder, label: "Finder", symbol: "contextualmenu.and.cursorarrow", content: AnyView(FinderSettingsView())),
         .init(tab: .drop, label: "Drop", symbol: "arrow.up.circle", content: AnyView(DropSettingsView())),
         .init(tab: .presets, label: "Préréglages", symbol: "square.stack", content: AnyView(PresetsSettings())),
         .init(tab: .engines, label: "Moteurs", symbol: "cpu", content: AnyView(EnginesSettings())),
+        .init(tab: .about, label: "À propos", symbol: "info.circle", content: AnyView(AboutSettingsView())),
     ]
 }
 
@@ -32,13 +36,16 @@ struct GeneralSettings: View {
     var body: some View {
         @Bindable var store = store
         Form {
-            Section("Au dépôt de fichiers") {
-                Toggle("Lancer la compression automatiquement", isOn: $store.prefs.autoStartOnDrop)
+            PresenceSection()
+            GeneralCompressionSection()
+            Section("Après le traitement") {
                 Toggle("Copier le résultat dans le presse-papiers", isOn: $store.prefs.autoCopyResult)
                 Toggle("Afficher le résultat dans le Finder", isOn: $store.prefs.processing.output.revealWhenDone)
                 Toggle("Notification à la fin du traitement", isOn: $store.prefs.notifyWhenDone)
             }
-            PresenceSection()
+            ClipboardShortcutSection()
+            MetadataSection(showsDates: true)
+            CopyrightSection()
             Section {
                 Toggle("Garder l'historique des traitements", isOn: $store.prefs.historyEnabled)
                 Picker("Conserver", selection: $store.prefs.historyRetentionDays) {
@@ -285,9 +292,8 @@ struct ImageSettingsView: View {
         Form {
             ImageCompressionSection()
             ResizeSection()
-            MetadataSection()
+            AdjustmentsSection()
             ColorSection()
-            WatermarkSection()
             DocumentSection()
         }
         .formStyle(.grouped)
@@ -299,7 +305,7 @@ struct ImageCompressionSection: View {
     @State private var useTarget = false
     var body: some View {
         @Bindable var store = store
-        Section("Compression") {
+        Section {
             Picker("Préréglage", selection: $store.prefs.processing.image.preset) {
                 ForEach(CompressionPreset.allCases) { p in
                     VStack(alignment: .leading) { Text(p.label); Text(p.detail).font(.caption) }.tag(p)
@@ -316,7 +322,6 @@ struct ImageCompressionSection: View {
             if let kb = store.prefs.processing.image.targetFileSizeKB {
                 Stepper("≤ \(kb) Ko", value: Binding(get: { kb }, set: { store.prefs.processing.image.targetFileSizeKB = $0 }), in: 20...20000, step: kb < 200 ? 10 : 50)
             }
-            Toggle("Compresser aussi pendant la conversion", isOn: $store.prefs.processing.compressWhileConverting)
             Toggle("PNG avec perte (pngquant)", isOn: $store.prefs.processing.image.lossyPNG)
             Toggle("JPEG progressif", isOn: $store.prefs.processing.image.progressiveJPEG)
             Toggle("Optimisation MozJPEG", isOn: $store.prefs.processing.image.useMozJPEG)
@@ -326,6 +331,12 @@ struct ImageCompressionSection: View {
                 Text("Rapide").tag(3); Text("Équilibré").tag(6); Text("Maximal").tag(9)
             }
             Toggle("Conserver les animations (GIF, WebP, APNG)", isOn: $store.prefs.processing.image.animatedFrames)
+        } header: {
+            Text("Compression")
+        } footer: {
+            Text(store.prefs.processing.compressWhileConverting
+                 ? "Servent à Compresser, et à Convertir puisque « Compresser en convertissant » est activé (Réglages › Général)."
+                 : "Servent à Compresser. Une conversion ne compresse pas, sauf si « Compresser en convertissant » est activé (Réglages › Général).")
         }
     }
 }
@@ -371,23 +382,32 @@ struct ResizeSection: View {
     }
 }
 
+/// Métadonnées: four choices (the fourth one opens the 8 categories), and « Garder les dates d'origine » in Settings.
 struct MetadataSection: View {
     @Environment(PreferencesStore.self) private var store
+    var showsDates = false
     var body: some View {
         @Bindable var store = store
-        Section("Métadonnées & orientation") {
+        let mode = store.prefs.processing.image.metadata
+        Section {
             Picker("Métadonnées", selection: $store.prefs.processing.image.metadata) {
-                ForEach(MetadataMode.allCases) { Text($0.label).tag($0) }
+                ForEach(MetadataMode.settingsOrder) { Text($0.label).tag($0) }
             }
-            Text(store.prefs.processing.image.metadata.help).font(.caption).foregroundStyle(.secondary)
-            Picker("Orientation", selection: $store.prefs.processing.image.orientation) {
-                ForEach(OrientationMode.allCases) { Text($0.label).tag($0) }
+            .pickerStyle(.radioGroup)
+            Text(mode.help).font(.caption).foregroundStyle(.secondary)
+            if mode == .custom {
+                MetadataCategoryList(selection: $store.prefs.processing.image.metadataKeep)
             }
-            Toggle("Ajouter mon copyright aux images exportées", isOn: $store.prefs.processing.image.copyrightEnabled)
-            if store.prefs.processing.image.copyrightEnabled {
-                TextField("Auteur", text: $store.prefs.processing.image.artist)
-                TextField("Copyright", text: $store.prefs.processing.image.copyright, prompt: Text("© 2026 Thibault"))
+            if showsDates {
+                Toggle(isOn: $store.prefs.processing.output.preserveDates) {
+                    Text("Garder les dates d'origine")
+                    Text("Création, modification et date d'ajout du résultat reprennent celles de l'original.")
+                }
             }
+        } header: {
+            Text("Métadonnées")
+        } footer: {
+            Text("Pour les images. Vidéos et audio : « Tout supprimer » retire tout ; sans la position, la date ou l'appareil, ces champs sont vidés.")
         }
     }
 }
@@ -417,60 +437,22 @@ struct ColorSection: View {
     }
 }
 
-struct WatermarkSection: View {
-    @Environment(PreferencesStore.self) private var store
-    var body: some View {
-        @Bindable var store = store
-        let w = store.prefs.processing.image.watermark
-        Section("Filigrane") {
-            Toggle("Ajouter un filigrane", isOn: $store.prefs.processing.image.watermark.enabled)
-                .disabled(w.imagePath == nil)
-            HStack {
-                if let p = w.imagePath, let img = NSImage(contentsOfFile: p) {
-                    Image(nsImage: img).resizable().aspectRatio(contentMode: .fit).frame(height: 32)
-                    Text(URL(fileURLWithPath: p).lastPathComponent).lineLimit(1).truncationMode(.middle)
-                } else {
-                    Text("Aucune image").foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Choisir…") {
-                    let panel = NSOpenPanel()
-                    panel.allowedContentTypes = [.png, .jpeg, .svg, .webP, .heic, .tiff]
-                    panel.message = "Choisissez une image de filigrane (PNG transparent recommandé)"
-                    if panel.runModal() == .OK, let u = panel.url {
-                        store.prefs.processing.image.watermark.imagePath = u.path
-                        store.prefs.processing.image.watermark.enabled = true
-                    }
-                }
-            }
-            if w.enabled {
-                Picker("Position", selection: $store.prefs.processing.image.watermark.position) {
-                    ForEach(WatermarkPosition.allCases) { Text($0.label).tag($0) }
-                }
-                LabeledContent("Opacité \(Int(w.opacity * 100)) %") {
-                    Slider(value: $store.prefs.processing.image.watermark.opacity, in: 0.05...1)
-                }
-                LabeledContent("Taille \(Int(w.relativeSize * 100)) % de la largeur") {
-                    Slider(value: $store.prefs.processing.image.watermark.relativeSize, in: 0.03...0.8)
-                }
-                LabeledContent("Marge") {
-                    Slider(value: $store.prefs.processing.image.watermark.margin, in: 0...0.15)
-                }
-                Toggle("Appliquer aussi aux vidéos", isOn: $store.prefs.processing.image.watermark.applyToVideos)
-            }
-        }
-    }
-}
-
 struct DocumentSection: View {
     @Environment(PreferencesStore.self) private var store
     var body: some View {
         @Bindable var store = store
-        Section("PDF, EPS & Illustrator") {
+        Section {
             Toggle("Exporter chaque page (sinon la première)", isOn: $store.prefs.processing.image.pdfPerPage)
-            Picker("Résolution de rendu", selection: $store.prefs.processing.image.pdfDPI) {
+            Picker("Résolution de rendu des PDF", selection: $store.prefs.processing.image.pdfDPI) {
                 ForEach([72, 150, 200, 300, 600], id: \.self) { Text("\($0) dpi").tag($0) }
             }
+            Picker("Taille extraite d'une icône", selection: $store.prefs.processing.image.icnsSize) {
+                ForEach(IconExtractSize.allCases) { Text($0.label).tag($0) }
+            }
+        } header: {
+            Text("PDF et icônes")
+        } footer: {
+            Text("Une icône .icns ou .ico contient plusieurs tailles. « Toutes les tailles » enregistre un fichier par taille (nom-512, nom-256…).")
         }
     }
 }
@@ -578,10 +560,7 @@ struct AudioSettingsView: View {
                 }
                 Text("AAC offre la meilleure compatibilité. FLAC est sans perte (fichiers plus gros).").font(.caption).foregroundStyle(.secondary)
             }
-            Section("Pochette") {
-                Toggle("Intégrer cover.jpg / folder.jpg du dossier source", isOn: $store.prefs.processing.audio.embedCoverArt)
-                Toggle("Ignorer les fichiers ayant déjà une pochette", isOn: $store.prefs.processing.audio.skipIfArtwork)
-            }
+            CoverArtSection()
         }
         .formStyle(.grouped)
     }
@@ -627,94 +606,10 @@ struct OutputLocationSection: View {
             Picker("Si le fichier existe", selection: $store.prefs.processing.output.conflict) {
                 ForEach(ConflictPolicy.allCases) { Text($0.label).tag($0) }
             }
-            Toggle("Conserver les dates de création / modification", isOn: $store.prefs.processing.output.preserveDates)
             Toggle("Compression : remplacer les originaux", isOn: $store.prefs.processing.output.replaceOriginals)
             if o.replaceOriginals { Text("Les originaux sont placés dans la Corbeille, récupérables.").font(.caption).foregroundStyle(.orange) }
             Toggle("Conversion : supprimer les originaux après traitement", isOn: $store.prefs.processing.output.deleteOriginals)
             if o.deleteOriginals { Text("Les originaux seront placés dans la Corbeille. Vérifiez avant d'activer.").font(.caption).foregroundStyle(.orange) }
-        }
-    }
-}
-
-struct FileNamingSection: View {
-    @Environment(PreferencesStore.self) private var store
-    @State private var focusConvert = true
-    var body: some View {
-        @Bindable var store = store
-        let o = store.prefs.processing.output
-        Section {
-            TextField("Conversion", text: $store.prefs.processing.output.convertPattern)
-            Toggle("Même modèle pour la compression", isOn: $store.prefs.processing.output.samePatternForCompress)
-            if !o.samePatternForCompress {
-                TextField("Compression", text: $store.prefs.processing.output.compressPattern)
-            }
-            TextField("Agrandissement", text: $store.prefs.processing.output.upscalePattern)
-            FlowTokens { token in
-                if o.samePatternForCompress || focusConvert { store.prefs.processing.output.convertPattern += token }
-                else { store.prefs.processing.output.compressPattern += token }
-            }
-            Picker("Les jetons s'ajoutent à", selection: $focusConvert) {
-                Text("Conversion").tag(true); Text("Compression").tag(false)
-            }.pickerStyle(.segmented).disabled(o.samePatternForCompress)
-            let sample = NamePattern.render(o.convertPattern, .init(original: "IMG_4021", date: Date(), camera: "iPhone 17 Pro", width: 4032, height: 3024, format: "webp", index: 1))
-            LabeledContent("Aperçu", value: "\(sample).webp")
-        } header: {
-            Text("Noms de fichiers")
-        } footer: {
-            Text("Les métadonnées manquantes reprennent le nom d'origine. Les jetons inconnus sont retirés.")
-        }
-    }
-}
-
-struct FlowTokens: View {
-    var add: (String) -> Void
-    var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 6)], alignment: .leading, spacing: 6) {
-            ForEach(NamePattern.tokens, id: \.token) { t in
-                Button(t.token) { add(t.token) }
-                    .font(.system(size: 11, design: .monospaced))
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help(t.help)
-            }
-        }
-    }
-}
-
-struct FormatMappingsSection: View {
-    @Environment(PreferencesStore.self) private var store
-    @State private var newInput = "heic"
-    @State private var newOutput = "JPEG"
-    var body: some View {
-        @Bindable var store = store
-        Section {
-            ForEach($store.prefs.processing.mappings) { $m in
-                HStack {
-                    Text(".\(m.input)").font(.system(.body, design: .monospaced))
-                    Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                    Text(FormatCatalog.format(m.output)?.name ?? m.output)
-                    Spacer()
-                    Button(role: .destructive) { store.prefs.processing.mappings.removeAll { $0.id == m.id } } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.borderless)
-                }
-            }
-            HStack {
-                TextField("Extension", text: $newInput).frame(width: 90)
-                Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                Picker("", selection: $newOutput) {
-                    ForEach(FormatCatalog.all) { Text($0.name).tag($0.id) }
-                }.labelsHidden()
-                Button("Ajouter") {
-                    let ext = newInput.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-                    guard !ext.isEmpty else { return }
-                    store.prefs.processing.mappings.removeAll { $0.input == ext }
-                    store.prefs.processing.mappings.append(FormatMapping(input: ext, output: newOutput))
-                }
-            }
-        } header: {
-            Text("Conversions par défaut")
-        } footer: {
-            Text("Ex. : toujours convertir les .heic en JPEG et les .mov en MP4, quel que soit le format choisi dans la barre.")
         }
     }
 }
@@ -927,11 +822,6 @@ struct EnginesSettings: View {
             } header: { Text("Ligne de commande") } footer: {
                 Text("Crée un lien symbolique dans /usr/local/bin. Raccourcis : actions « Convertir des fichiers », « Compresser des fichiers » et « Agrandir des images ×2 ». Finder : clic droit › Services › Forma.")
             }
-            Section("À propos") {
-                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")
-                LabeledContent("Formats de sortie", value: "\(FormatCatalog.all.count)")
-                LabeledContent("Confidentialité", value: "100 % local (seul macOS télécharge une fois le modèle IA)")
-            }
         }
         .formStyle(.grouped)
     }
@@ -943,6 +833,7 @@ struct QuickSettings: View {
     let mode: ProcessMode
     var body: some View {
         Form {
+            if mode == .compress { CompressOnDropSection() }
             if mode == .compress { ImageCompressionSection() }
             if mode != .upscale { ResizeSection() }
             MetadataSection()

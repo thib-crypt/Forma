@@ -426,7 +426,7 @@ struct PreviewView: View {
         rendering = true
         progress = 0
         let snapshot = store.prefs.processing
-        let override = item.targetOverride.flatMap(FormatCatalog.format)
+        let override = item.overrideFormat
         let url = item.url, k = item.kind, m = mode
         let result = await Task.detached(priority: .userInitiated) {
             try await PreviewRenderer.render(input: url, kind: k, mode: m, snapshot: snapshot, targetOverride: override) { p in
@@ -521,7 +521,7 @@ private struct ConvertFormatButton: View {
     let item: FileItem
     @State private var show = false
     var body: some View {
-        let current = item.targetOverride.flatMap(FormatCatalog.format)
+        let current = item.overrideFormat
             ?? store.prefs.processing.target(for: item.url, kind: item.kind, mode: .convert)
         Button { show.toggle() } label: {
             HStack(spacing: 5) {

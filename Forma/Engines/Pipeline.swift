@@ -47,15 +47,15 @@ enum Pipeline {
         var produced: [ProducedFile]
         switch kind {
         case .office:
-            let job = OfficeEngine.Job(input: input, format: format, image: snapshot.image, mode: mode, compress: compress, near: near)
+            let job = OfficeEngine.Job(input: input, format: format, image: snapshot.resolvedImage, mode: mode, compress: compress, near: near)
             produced = try await OfficeEngine.process(job, progress: progress)
         case .document where format.kind == .office:
             guard cls == .pdf else { throw ToolError("Seul le texte des PDF peut être extrait vers \(format.name).") }
-            let job = OfficeEngine.Job(input: input, format: format, image: snapshot.image, mode: mode, compress: compress, near: near)
+            let job = OfficeEngine.Job(input: input, format: format, image: snapshot.resolvedImage, mode: mode, compress: compress, near: near)
             produced = try await OfficeEngine.process(job, progress: progress)
         case .image, .document:
             guard format.kind == .image else { throw ToolError("Une image ne peut pas être convertie en \(format.name).") }
-            let job = ImageEngine.Job(input: input, inputClass: cls, format: format, settings: snapshot.image,
+            let job = ImageEngine.Job(input: input, inputClass: cls, format: format, settings: snapshot.resolvedImage,
                                       mode: mode, compress: compress, near: near)
             produced = try await ImageEngine.process(job, progress: progress)
         case .video, .audio:
@@ -64,7 +64,7 @@ enum Pipeline {
                 throw ToolError("Choisissez un format vidéo, audio ou animé (GIF, WebP, APNG).")
             }
             let job = MediaEngine.Job(input: input, inputKind: kind, format: format, video: snapshot.video, audio: snapshot.audio,
-                                      image: snapshot.image, mode: mode, compress: compress, near: near)
+                                      image: snapshot.resolvedImage, mode: mode, compress: compress, near: near)
             produced = [ProducedFile(url: try await MediaEngine.process(job, progress: progress))]
         }
         try Task.checkCancellation()
@@ -84,15 +84,11 @@ enum Pipeline {
         if mode == .compress && snapshot.output.replaceOriginals && produced.count == 1 {
             let dest = input.deletingPathExtension().appendingPathExtension(format.ext)
             let attrs = try? fm.attributesOfItem(atPath: input.path)
+            let added = OutputResolver.addedDate(input)
             try trash(input)
             if dest != input, fm.fileExists(atPath: dest.path) { try trash(dest) }
             try fm.moveItem(at: produced[0].url, to: dest)
-            if snapshot.output.preserveDates, let attrs {
-                var keep: [FileAttributeKey: Any] = [:]
-                if let c = attrs[.creationDate] { keep[.creationDate] = c }
-                if let m = attrs[.modificationDate] { keep[.modificationDate] = m }
-                try? fm.setAttributes(keep, ofItemAtPath: dest.path)
-            }
+            if snapshot.output.preserveDates, let attrs { OutputResolver.copyDates(attrs, added: added, to: dest) }
             finals = [dest]
         } else {
             for p in produced {

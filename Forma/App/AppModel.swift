@@ -47,6 +47,8 @@ final class FileItem: Identifiable {
 
     var name: String { url.lastPathComponent }
     var inputExt: String { url.pathExtension.uppercased() }
+    /// The per-file format, « Garder » resolved to the input format.
+    var overrideFormat: FormatDescriptor? { targetOverride.flatMap { ProcessingSnapshot.format(forOverride: $0, url: url) } }
     var savings: Double? {
         guard status == .done, size > 0, outputSize > 0 else { return nil }
         return 1 - Double(outputSize) / Double(size)
@@ -145,6 +147,7 @@ final class AppModel {
         }
         guard !files.isEmpty else { return 0 }
         let new = files.map(FileItem.init)
+        if m == .convert { new.forEach(applyInitialFormat) }
         setItems(items(for: m) + new, for: m)
         new.forEach(loadThumbnail)
         let shouldStart = autoStart ?? (m != .convert && prefs.autoStartOnDrop)
@@ -205,6 +208,23 @@ final class AppModel {
         setItems(list, for: mode)
     }
 
+    /// The format a file dropped in Convertir starts with (Settings › Sortie › Format par défaut).
+    private func applyInitialFormat(_ item: FileItem) {
+        let p = prefs
+        item.targetOverride = FormatRules.initialOverride(
+            ext: item.url.pathExtension, isImage: item.kind == .image || item.kind == .document,
+            rules: p.processing.mappings.map { ($0.input, $0.output) },
+            droppedImageTarget: p.droppedImageTarget, lastUsed: p.lastOutputFormats)
+    }
+
+    /// Remembers the format chosen for a file's extension: the next file of that extension starts with it.
+    func rememberFormat(_ id: String?, for items: [FileItem]) {
+        guard let id, !id.isEmpty else { return }
+        var memory = prefs.lastOutputFormats
+        for item in items { memory[item.url.pathExtension.lowercased()] = id }
+        if memory != prefs.lastOutputFormats { prefs.lastOutputFormats = memory }
+    }
+
     private func loadThumbnail(_ item: FileItem) {
         let req = QLThumbnailGenerator.Request(fileAt: item.url, size: CGSize(width: 64, height: 64),
                                                scale: NSScreen.main?.backingScaleFactor ?? 2, representationTypes: [.thumbnail, .icon])
@@ -228,6 +248,8 @@ final class AppModel {
         lastBatchSummary = nil
         let snap = snapshot ?? prefs.processing
         let batch = UUID()
+        // {index} / {sequence}: the position in the list, whatever lane the file goes through.
+        let positions = Dictionary(uniqueKeysWithValues: pending.enumerated().map { ($1.id, $0 + 1) })
         lastBatchID = batch
         // Upscaling is bound by the Neural Engine (one tile at a time): 2 lanes overlap decode/encode with inference.
         let imageWidth = m == .upscale ? 2 : SystemInfo.imageParallelism(requested: prefs.maxParallelImages)
@@ -239,8 +261,8 @@ final class AppModel {
             let images = pending.filter { $0.kind == .image || $0.kind == .document || $0.kind == .office }
             let media = pending.filter { $0.kind == .video || $0.kind == .audio }
             await withTaskGroup(of: Void.self) { group in
-                group.addTask { await self.lane(images, width: imageWidth, mode: m, snapshot: snap, origin: origin, batch: batch) }
-                group.addTask { await self.lane(media, width: mediaWidth, mode: m, snapshot: snap, origin: origin, batch: batch) }
+                group.addTask { await self.lane(images, width: imageWidth, mode: m, snapshot: snap, origin: origin, batch: batch, positions: positions) }
+                group.addTask { await self.lane(media, width: mediaWidth, mode: m, snapshot: snap, origin: origin, batch: batch, positions: positions) }
             }
             for t in self.dropTasks { await t.value }
             self.dropTasks.removeAll()
@@ -249,14 +271,15 @@ final class AppModel {
     }
 
     private func lane(_ items: [FileItem], width: Int, mode: ProcessMode, snapshot: ProcessingSnapshot,
-                      origin: HistoryOrigin, batch: UUID) async {
+                      origin: HistoryOrigin, batch: UUID, positions: [FileItem.ID: Int]) async {
         guard !items.isEmpty else { return }
         var iterator = items.enumerated().makeIterator()
         await withTaskGroup(of: Void.self) { group in
             func enqueueNext() async -> Bool {
                 await self.waitIfPaused()
                 guard !Task.isCancelled, let (i, item) = iterator.next() else { return false }
-                group.addTask { await self.process(item, index: i + 1, mode: mode, snapshot: snapshot, origin: origin, batch: batch) }
+                let index = positions[item.id] ?? i + 1
+                group.addTask { await self.process(item, index: index, mode: mode, snapshot: snapshot, origin: origin, batch: batch) }
                 return true
             }
             for _ in 0..<width { if !(await enqueueNext()) { break } }
@@ -272,7 +295,7 @@ final class AppModel {
         item.status = .processing(0.02)
         item.startedAt = Date()
         let url = item.url
-        let override = item.targetOverride.flatMap(FormatCatalog.format)
+        let override = item.overrideFormat
         let throttle = ProgressThrottle()
         do {
             // Shared slots with JobCenter: a Finder job and this batch never double the load.
