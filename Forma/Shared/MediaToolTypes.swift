@@ -418,6 +418,66 @@ enum SlideshowCodec: String, Codable, CaseIterable, Identifiable, Sendable {
     var label: String { self == .h264 ? "H.264 (compatible partout)" : "HEVC (H.265, plus léger)" }
 }
 
+/// Diaporama 4b: each picture shown on the screen of a drawn device.
+enum SlideshowDevice: String, Codable, CaseIterable, Identifiable, Sendable {
+    case none, phone
+    var id: String { rawValue }
+    var label: String { self == .none ? "Aucun" : "Téléphone" }
+}
+
+enum SlideshowDeviceFinish: String, Codable, CaseIterable, Identifiable, Sendable {
+    case black, silver, natural
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .black: "Noir"
+        case .silver: "Argent"
+        case .natural: "Titane"
+        }
+    }
+    /// Frame colour (sRGB).
+    var rgb: (r: Int, g: Int, b: Int) {
+        switch self {
+        case .black: (46, 46, 50)
+        case .silver: (214, 215, 220)
+        case .natural: (186, 178, 166)
+        }
+    }
+}
+
+enum SlideshowPhoneStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case island, punchHole
+    var id: String { rawValue }
+    var label: String { self == .island ? "Pilule" : "Poinçon" }
+}
+
+/// A rectangle of the frame, top-left origin, in pixels.
+struct SlideshowRect: Equatable, Hashable, Sendable {
+    var x: Int
+    var y: Int
+    var w: Int
+    var h: Int
+}
+
+/// Everything drawn for one picture: where it goes, the rounded area that shows it and, with a device, the
+/// device's outline.
+struct SlideshowLayout: Equatable, Hashable, Sendable {
+    var picture: SlideshowPlacement
+    /// The rounded area the picture shows through (the picture itself without a device, the screen with one).
+    var screen: SlideshowRect
+    var screenRadius: Double
+    /// The device's outline; nil without a device.
+    var body: SlideshowRect?
+    var bodyRadius = 0.0
+    /// Width of the border around the screen.
+    var bezel = 0.0
+    /// The device lies on its side (wide picture): the camera is on the left.
+    var landscape = false
+
+    /// Clips need a still laid over them (corners, device).
+    var needsOverlay: Bool { body != nil || screenRadius >= 1 }
+}
+
 /// Where one picture sits in the frame: scaled to `scaleW × scaleH`, cut (centred) to `visibleW × visibleH`, its
 /// top-left corner at `x, y`. All even, for 4:2:0 video.
 struct SlideshowPlacement: Equatable, Hashable, Sendable {
@@ -504,6 +564,43 @@ enum SlideshowGeometry {
     /// Corner radius in pixels: a percentage of the visible picture's short side (50 % makes a pill).
     static func cornerRadius(percent: Double, placement p: SlideshowPlacement) -> Double {
         clampCorner(percent) / 100 * Double(min(p.visibleW, p.visibleH))
+    }
+
+    // MARK: Device (4b)
+
+    /// Screen of the drawn phone: 9 × 19.5, turned like the picture.
+    static let phoneScreenRatio = 19.5 / 9
+    /// Border around the screen, as a share of the screen's short side.
+    static let phoneBezel = 0.05
+    /// Corners of the screen, as a share of its short side.
+    static let phoneScreenCorner = 0.14
+    /// With a device, at least this margin, so it never touches the edges.
+    static let deviceMinimumMargin = 5.0
+
+    /// Where a picture goes: on its own (rounded by `cornerPercent`) or on the screen of a device, which then takes
+    /// the place of the picture (fit or fill apply inside the screen; the corners are the device's).
+    static func layout(media: CGSize, canvas: CGSize, fit: SlideshowFit, marginPercent: Double, cornerPercent: Double,
+                       device: SlideshowDevice) -> SlideshowLayout {
+        guard device == .phone else {
+            let p = placement(media: media, canvas: canvas, fit: fit, marginPercent: marginPercent)
+            return SlideshowLayout(picture: p, screen: SlideshowRect(x: p.x, y: p.y, w: p.visibleW, h: p.visibleH),
+                                   screenRadius: cornerRadius(percent: cornerPercent, placement: p))
+        }
+        let landscape = media.width > media.height
+        // Body in units of the screen's short side.
+        let long = phoneScreenRatio + 2 * phoneBezel, short = 1 + 2 * phoneBezel
+        let shape = landscape ? CGSize(width: long, height: short) : CGSize(width: short, height: long)
+        let body = placement(media: shape, canvas: canvas, fit: .fit, marginPercent: max(marginPercent, deviceMinimumMargin))
+        let unit = Double(landscape ? body.visibleH : body.visibleW) / short
+        let bezel = max(2, even(phoneBezel * unit))
+        let screen = SlideshowRect(x: body.x + bezel, y: body.y + bezel, w: max(2, body.visibleW - 2 * bezel), h: max(2, body.visibleH - 2 * bezel))
+        var picture = placement(media: media, canvas: CGSize(width: screen.w, height: screen.h), fit: fit, marginPercent: 0)
+        picture.x += screen.x
+        picture.y += screen.y
+        let radius = phoneScreenCorner * Double(min(screen.w, screen.h))
+        return SlideshowLayout(picture: picture, screen: screen, screenRadius: radius,
+                               body: SlideshowRect(x: body.x, y: body.y, w: body.visibleW, h: body.visibleH),
+                               bodyRadius: radius + Double(bezel), bezel: Double(bezel), landscape: landscape)
     }
 
     // MARK: ffmpeg filters

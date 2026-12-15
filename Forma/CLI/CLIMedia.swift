@@ -100,6 +100,25 @@ extension CLI {
                 default: return usageError("Codec inconnu : \(v). Choix : h264, hevc.")
                 }
             case "--mute" where isSlideshow: options["keepSound"] = false
+            case "--device" where isSlideshow:
+                guard let v = value()?.lowercased(), let d = SlideshowDevice(rawValue: v == "iphone" ? "phone" : v) else {
+                    return usageError("--device attend none ou phone.")
+                }
+                options["device"] = d.rawValue
+            case "--finish" where isSlideshow:
+                guard let v = value()?.lowercased(), let f = SlideshowDeviceFinish(rawValue: v) else {
+                    return usageError("--finish attend black, silver ou natural.")
+                }
+                options["deviceFinish"] = f.rawValue
+                if options["device"] == nil { options["device"] = SlideshowDevice.phone.rawValue }
+            case "--camera" where isSlideshow:
+                guard let v = value()?.lowercased() else { return usageError("--camera attend pill ou hole.") }
+                switch v {
+                case "pill", "island": options["phoneStyle"] = SlideshowPhoneStyle.island.rawValue
+                case "hole", "punch-hole", "punchhole": options["phoneStyle"] = SlideshowPhoneStyle.punchHole.rawValue
+                default: return usageError("--camera attend pill ou hole.")
+                }
+                if options["device"] == nil { options["device"] = SlideshowDevice.phone.rawValue }
             case "--trim" where isSlideshow:
                 guard let v = value(), let t = MediaTrim.parse(v) else {
                     return usageError("--trim attend DÉBUT:FIN en secondes, comme 1.5:9 (au moins 0,1 s d'écart).")
@@ -202,7 +221,8 @@ extension CLI {
             """
             forma slideshow <images et vidéos…> [--duration 3] [--resolution 720p|1080p|4k|match] [--aspect 16:9]
                 [--fit fit|fill] [--margin 0-40] [--corner-radius 0-50] [--background #RRGGBB] [--codec h264|hevc]
-                [--mute] [--trim DÉBUT:FIN]… [--name <nom>] [-o <fichier|dossier>] [--overwrite] [--json]
+                [--mute] [--trim DÉBUT:FIN]… [--device none|phone] [--finish black|silver|natural] [--camera pill|hole]
+                [--name <nom>] [-o <fichier|dossier>] [--overwrite] [--json]
             """
         default: ""
         }

@@ -274,6 +274,17 @@ enum MediaAssembly {
         var backgroundHex: String
         var keepSound: Bool
         var codec: SlideshowCodec
+        var device: SlideshowDevice = .none
+        var finish: SlideshowDeviceFinish = .black
+        var phoneStyle: SlideshowPhoneStyle = .island
+
+        func layout(_ media: CGSize) -> SlideshowLayout {
+            SlideshowGeometry.layout(media: media, canvas: canvas, fit: fit, marginPercent: marginPercent, cornerPercent: cornerPercent, device: device)
+        }
+
+        var look: StillRenderer.Look {
+            StillRenderer.Look(background: HexColor.parse(backgroundHex) ?? (0, 0, 0), finish: finish.rgb, phoneStyle: phoneStyle)
+        }
     }
 
     /// Makes one MP4: stills drawn on the frame by CoreGraphics (orientation, fit or fill, margin, corners,
@@ -286,7 +297,7 @@ enum MediaAssembly {
         let work = try WorkFolder()
         defer { work.remove() }
         let canvas = s.canvas
-        let background = HexColor.parse(s.backgroundHex) ?? (0, 0, 0)
+        let look = s.look
 
         // 1. Stills, drawn in parallel (about 15 % of the work).
         let stills = items.indices.filter { !items[$0].isVideo }
@@ -295,9 +306,7 @@ enum MediaAssembly {
         DispatchQueue.concurrentPerform(iterations: stills.count) { k in
             guard !isCancelled(), failures.first == nil else { return }
             let item = items[stills[k]]
-            let p = SlideshowGeometry.placement(media: item.size, canvas: canvas, fit: s.fit, marginPercent: s.marginPercent)
-            let radius = SlideshowGeometry.cornerRadius(percent: s.cornerPercent, placement: p)
-            if !StillRenderer.render(item.url, placement: p, canvas: canvas, radius: radius, background: background,
+            if !StillRenderer.render(item.url, layout: s.layout(item.size), canvas: canvas, look: look,
                                      to: work.url(String(format: "still-%04d.jpg", stills[k]))) {
                 failures.set(item.url.lastPathComponent)
             }
@@ -314,7 +323,7 @@ enum MediaAssembly {
         var pads = ""
         var input = 0, segment = 0
         var total = 0.0
-        var masks: [SlideshowPlacement: Int] = [:]
+        var masks: [SlideshowLayout: Int] = [:]
         var i = 0
         while i < items.count {
             if !items[i].isVideo {
@@ -335,28 +344,27 @@ enum MediaAssembly {
                 i = j
             } else {
                 let item = items[i]
-                let p = SlideshowGeometry.placement(media: item.size, canvas: canvas, fit: s.fit, marginPercent: s.marginPercent)
-                let radius = SlideshowGeometry.cornerRadius(percent: s.cornerPercent, placement: p)
+                let layout = s.layout(item.size)
                 if item.start > 0 { args += ["-ss", SlideshowGeometry.seconds(item.start)] }
                 args += ["-t", SlideshowGeometry.seconds(item.duration), "-i", item.url.path]
                 let clipInput = input
                 input += 1
                 var mask: Int?
-                if radius >= 1 {
-                    if let m = masks[p] {
+                if layout.needsOverlay {
+                    if let m = masks[layout] {
                         mask = m
                     } else {
                         let file = work.url("mask-\(masks.count).png")
-                        guard StillRenderer.cornerMask(placement: p, canvas: canvas, radius: radius, background: background, to: file) else {
-                            throw ToolError("Impossible de préparer les coins arrondis.")
+                        guard StillRenderer.overlay(layout: layout, canvas: canvas, look: look, to: file) else {
+                            throw ToolError("Impossible de préparer le cadre des vidéos.")
                         }
                         args += ["-i", file.path]
                         mask = input
-                        masks[p] = input
+                        masks[layout] = input
                         input += 1
                     }
                 }
-                graph.append(SlideshowGeometry.clipVideoFilter(input: clipInput, placement: p, canvas: canvas, background: bg,
+                graph.append(SlideshowGeometry.clipVideoFilter(input: clipInput, placement: layout.picture, canvas: canvas, background: bg,
                                                                overlayInput: mask, duration: item.duration, label: "v\(segment)"))
                 if soundtrack {
                     graph.append(s.keepSound && item.hasAudio
@@ -525,11 +533,17 @@ enum AudioEncoding {
 
 // MARK: - Stills
 
-/// Draws one still of a slideshow on the whole frame with CoreGraphics, and the corner masks of clips.
+/// Draws one still of a slideshow on the whole frame with CoreGraphics, and the overlays of clips (corners, device).
 enum StillRenderer {
-    /// The image at its place on a frame of the background colour, corners rounded, as a JPEG.
-    static func render(_ url: URL, placement p: SlideshowPlacement, canvas: CGSize, radius: Double,
-                       background: (r: Int, g: Int, b: Int), to out: URL) -> Bool {
+    struct Look: Sendable {
+        var background: (r: Int, g: Int, b: Int)
+        var finish: (r: Int, g: Int, b: Int)
+        var phoneStyle: SlideshowPhoneStyle
+    }
+
+    /// The image at its place, then the overlay on top, as a JPEG.
+    static func render(_ url: URL, layout: SlideshowLayout, canvas: CGSize, look: Look, to out: URL) -> Bool {
+        let p = layout.picture
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return false }
         let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                      kCGImageSourceCreateThumbnailWithTransform: true,
@@ -537,39 +551,125 @@ enum StillRenderer {
                                      kCGImageSourceShouldCacheImmediately: true]
         guard let image = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary),
               let ctx = context(canvas) else { return false }
-        ctx.setFillColor(color(background))
-        ctx.fill(CGRect(origin: .zero, size: canvas))
-        // CoreGraphics counts y from the bottom.
-        let visible = CGRect(x: p.x, y: Int(canvas.height) - p.y - p.visibleH, width: p.visibleW, height: p.visibleH)
+        let visible = flip(SlideshowRect(x: p.x, y: p.y, w: p.visibleW, h: p.visibleH), canvas)
         ctx.saveGState()
-        ctx.addPath(CGPath(roundedRect: visible, cornerWidth: min(radius, visible.width / 2), cornerHeight: min(radius, visible.height / 2), transform: nil))
-        ctx.clip()
+        ctx.clip(to: visible)
         ctx.interpolationQuality = .high
-        let drawn = CGRect(x: visible.midX - Double(p.scaleW) / 2, y: visible.midY - Double(p.scaleH) / 2,
-                           width: Double(p.scaleW), height: Double(p.scaleH))
-        ctx.draw(image, in: drawn)
+        ctx.draw(image, in: CGRect(x: visible.midX - Double(p.scaleW) / 2, y: visible.midY - Double(p.scaleH) / 2,
+                                   width: Double(p.scaleW), height: Double(p.scaleH)))
         ctx.restoreGState()
+        drawOverlay(ctx, layout: layout, canvas: canvas, look: look)
         guard let frame = ctx.makeImage(),
               let dest = CGImageDestinationCreateWithURL(out as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return false }
         CGImageDestinationAddImage(dest, frame, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary)
         return CGImageDestinationFinalize(dest)
     }
 
-    /// A frame-sized PNG: background colour outside the rounded picture, transparent inside. Laid over a clip, it
-    /// rounds its corners.
-    static func cornerMask(placement p: SlideshowPlacement, canvas: CGSize, radius: Double,
-                           background: (r: Int, g: Int, b: Int), to out: URL) -> Bool {
+    /// A frame-sized PNG, transparent where the picture shows. Laid over a clip, it rounds its corners or puts it in
+    /// the device.
+    static func overlay(layout: SlideshowLayout, canvas: CGSize, look: Look, to out: URL) -> Bool {
         guard let ctx = context(canvas) else { return false }
-        ctx.setFillColor(color(background))
-        ctx.fill(CGRect(origin: .zero, size: canvas))
-        let visible = CGRect(x: p.x, y: Int(canvas.height) - p.y - p.visibleH, width: p.visibleW, height: p.visibleH)
-        ctx.setBlendMode(.clear)
-        ctx.addPath(CGPath(roundedRect: visible, cornerWidth: min(radius, visible.width / 2), cornerHeight: min(radius, visible.height / 2), transform: nil))
-        ctx.fillPath()
+        drawOverlay(ctx, layout: layout, canvas: canvas, look: look)
         guard let image = ctx.makeImage(),
               let dest = CGImageDestinationCreateWithURL(out as CFURL, UTType.png.identifier as CFString, 1, nil) else { return false }
         CGImageDestinationAddImage(dest, image, nil)
         return CGImageDestinationFinalize(dest)
+    }
+
+    /// Everything but the picture: background (corners included), device, black screen around a fitted picture,
+    /// camera. The picture's area inside the rounded screen is left untouched.
+    private static func drawOverlay(_ ctx: CGContext, layout l: SlideshowLayout, canvas: CGSize, look: Look) {
+        let screen = flip(l.screen, canvas)
+        let screenPath = rounded(screen, l.screenRadius)
+        let outside = CGMutablePath()
+        outside.addRect(CGRect(origin: .zero, size: canvas))
+        outside.addPath(screenPath)
+        ctx.addPath(outside)
+        ctx.setFillColor(color(look.background))
+        ctx.fillPath(using: .evenOdd)
+        guard let body = l.body.map({ flip($0, canvas) }) else { return }
+        // A fitted picture leaves part of the screen: black, like a phone's screen.
+        let picture = flip(SlideshowRect(x: l.picture.x, y: l.picture.y, w: l.picture.visibleW, h: l.picture.visibleH), canvas)
+        let shown = picture.intersection(screen)
+        ctx.saveGState()
+        ctx.addPath(screenPath)
+        ctx.clip()
+        let around = CGMutablePath()
+        around.addRect(screen)
+        if !shown.isNull { around.addRect(shown) }
+        ctx.addPath(around)
+        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+        ctx.fillPath(using: .evenOdd)
+        ctx.restoreGState()
+        drawDevice(ctx, body: body, screen: screen, layout: l, look: look)
+    }
+
+    /// Side buttons, frame in the finish colour, black glass border, camera.
+    private static func drawDevice(_ ctx: CGContext, body: CGRect, screen: CGRect, layout l: SlideshowLayout, look: Look) {
+        let finish = look.finish
+        let dark = (r: finish.r * 3 / 4, g: finish.g * 3 / 4, b: finish.b * 3 / 4)
+        let b = l.bezel
+        let unit = min(screen.width, screen.height)
+        // Buttons: action and volume on one long side, power on the other.
+        ctx.setFillColor(color(dark))
+        let thick = max(2, b * 0.35), long = l.landscape ? body.width : body.height
+        func button(at t: Double, length: Double, onStart: Bool) {
+            let r: CGRect
+            if l.landscape {
+                // Lying on its side, camera on the left: the buttons go on the top and bottom edges.
+                let x = body.minX + long * t
+                r = CGRect(x: x, y: onStart ? body.maxY - thick * 0.3 : body.minY - thick * 0.7, width: long * length, height: thick)
+            } else {
+                let y = body.maxY - long * t - long * length
+                r = CGRect(x: onStart ? body.minX - thick * 0.7 : body.maxX - thick * 0.3, y: y, width: thick, height: long * length)
+            }
+            ctx.addPath(rounded(r, thick / 2))
+            ctx.fillPath()
+        }
+        button(at: 0.17, length: 0.05, onStart: true)
+        button(at: 0.25, length: 0.09, onStart: true)
+        button(at: 0.37, length: 0.09, onStart: true)
+        button(at: 0.27, length: 0.13, onStart: false)
+        // Frame, then black glass up to the screen.
+        let ring = CGMutablePath()
+        ring.addPath(rounded(body, l.bodyRadius))
+        let glass = body.insetBy(dx: b * 0.3, dy: b * 0.3)
+        ring.addPath(rounded(glass, l.bodyRadius - b * 0.3))
+        ctx.addPath(ring)
+        ctx.setFillColor(color(finish))
+        ctx.fillPath(using: .evenOdd)
+        let border = CGMutablePath()
+        border.addPath(rounded(glass, l.bodyRadius - b * 0.3))
+        border.addPath(rounded(screen, l.screenRadius))
+        ctx.addPath(border)
+        ctx.setFillColor(CGColor(gray: 0.02, alpha: 1))
+        ctx.fillPath(using: .evenOdd)
+        // Camera, on the top edge (left edge lying down).
+        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+        let gap = unit * 0.035
+        switch look.phoneStyle {
+        case .island:
+            let w = unit * 0.3, h = unit * 0.085
+            let r = l.landscape ? CGRect(x: screen.minX + gap, y: screen.midY - w / 2, width: h, height: w)
+                                : CGRect(x: screen.midX - w / 2, y: screen.maxY - gap - h, width: w, height: h)
+            ctx.addPath(rounded(r, h / 2))
+        case .punchHole:
+            let d = unit * 0.07
+            let r = l.landscape ? CGRect(x: screen.minX + gap, y: screen.midY - d / 2, width: d, height: d)
+                                : CGRect(x: screen.midX - d / 2, y: screen.maxY - gap - d, width: d, height: d)
+            ctx.addEllipse(in: r)
+        }
+        ctx.fillPath()
+    }
+
+    /// Top-left rectangle → CoreGraphics (y from the bottom).
+    private static func flip(_ r: SlideshowRect, _ canvas: CGSize) -> CGRect {
+        CGRect(x: r.x, y: Int(canvas.height) - r.y - r.h, width: r.w, height: r.h)
+    }
+
+    private static func rounded(_ r: CGRect, _ radius: Double) -> CGPath {
+        let c = max(0, min(radius, r.width / 2, r.height / 2))
+        return CGPath(roundedRect: r, cornerWidth: c, cornerHeight: c, transform: nil)
     }
 
     private static func context(_ size: CGSize) -> CGContext? {

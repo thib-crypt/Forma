@@ -636,9 +636,11 @@ enum CLI {
                                un fichier sans chapitres est signalé et ignoré
       forma slideshow <images et vidéos…> [--duration 3] [--resolution 720p|1080p|4k|match] [--aspect 16:9]
                       [--fit fit|fill] [--margin 0-40] [--corner-radius 0-50] [--background #RRGGBB]
-                      [--codec h264|hevc] [--mute] [--trim DÉBUT:FIN]… [--name <nom>] [-o <fichier|dossier>]
+                      [--codec h264|hevc] [--mute] [--trim DÉBUT:FIN]… [--device none|phone]
+                      [--finish black|silver|natural] [--camera pill|hole] [--name <nom>] [-o <fichier|dossier>]
                                un film MP4 à 30 im/s : « <premier> (diaporama).mp4 ». Sans --aspect, 16:9 tourné
-                               dans le sens de la plupart des fichiers ; --trim une fois vaut pour toutes les vidéos.
+                               dans le sens de la plupart des fichiers ; --trim une fois vaut pour toutes les vidéos ;
+                               --device phone montre chaque image sur l'écran d'un téléphone dessiné.
       Ces commandes acceptent aussi --overwrite, --json et --quiet. Il faut FFmpeg (brew install ffmpeg).
 
     RECETTES & INTÉGRATION FINDER

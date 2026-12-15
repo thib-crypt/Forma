@@ -303,6 +303,32 @@ struct SlideshowBar: View {
                     GridRow {
                         label("Coins")
                         percentSlider($prefs.prefs.tools.slideshow.cornerRadiusPercent, range: SlideshowGeometry.cornerRange)
+                            .disabled(options.device != .none)
+                            .help(options.device != .none ? "L'écran du téléphone a ses propres coins." : "")
+                    }
+                    GridRow {
+                        label("Appareil")
+                        HStack(spacing: 8) {
+                            Picker("Appareil", selection: $prefs.prefs.tools.slideshow.device) {
+                                ForEach(SlideshowDevice.allCases) { Text($0.label).tag($0) }
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                            if options.device == .phone {
+                                Picker("Finition", selection: $prefs.prefs.tools.slideshow.deviceFinish) {
+                                    ForEach(SlideshowDeviceFinish.allCases) { Text($0.label).tag($0) }
+                                }
+                                .labelsHidden()
+                                .fixedSize()
+                                Picker("Caméra", selection: $prefs.prefs.tools.slideshow.phoneStyle) {
+                                    ForEach(SlideshowPhoneStyle.allCases) { Text($0.label).tag($0) }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.segmented)
+                                .fixedSize()
+                                .help("Forme de la caméra en haut de l'écran")
+                            }
+                        }
                     }
                     GridRow {
                         label("Fond")
@@ -327,7 +353,9 @@ struct SlideshowBar: View {
                     }
                 }
                 Toggle("Garder le son des vidéos", isOn: $prefs.prefs.tools.slideshow.keepSound)
-                Text("Ajuster montre toute l'image sur le fond ; Remplir la recadre pour couvrir le cadre. Une marge de 10 % laisse l'image à 80 % du cadre. Les coins se mesurent sur le petit côté de chaque image (50 % : une pilule).")
+                Text(options.device == .phone
+                     ? "Chaque image s'affiche sur l'écran d'un téléphone, couché pour une image en largeur. Ajuster montre toute l'image (bandes noires sur l'écran) ; Remplir la recadre pour couvrir l'écran."
+                     : "Ajuster montre toute l'image sur le fond ; Remplir la recadre pour couvrir le cadre. Une marge de 10 % laisse l'image à 80 % du cadre. Les coins se mesurent sur le petit côté de chaque image (50 % : une pilule).")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 ToolOptionField(label: "Nom du film",
                                 placeholder: store.items.first.map { "\(ToolNaming.slideshow(first: $0.url)).mp4" } ?? "(diaporama).mp4",

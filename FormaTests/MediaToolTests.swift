@@ -210,6 +210,50 @@ struct SlideshowGeometryTests {
         #expect(SlideshowGeometry.silence(duration: 9, label: "a0") == "aevalsrc=0:c=stereo:s=48000:d=9.000,aformat=sample_fmts=fltp:channel_layouts=stereo[a0]")
     }
 
+    @Test func withoutDeviceTheLayoutIsThePlacement() {
+        let l = SlideshowGeometry.layout(media: CGSize(width: 3024, height: 4032), canvas: frame, fit: .fit, marginPercent: 0,
+                                         cornerPercent: 10, device: .none)
+        #expect(l.picture == SlideshowGeometry.placement(media: CGSize(width: 3024, height: 4032), canvas: frame, fit: .fit, marginPercent: 0))
+        #expect(l.screen == SlideshowRect(x: 554, y: 0, w: 810, h: 1080))
+        #expect(l.screenRadius == 81)
+        #expect(l.body == nil && l.needsOverlay)
+        let square = SlideshowGeometry.layout(media: frame, canvas: frame, fit: .fit, marginPercent: 0, cornerPercent: 0, device: .none)
+        #expect(!square.needsOverlay)
+    }
+
+    @Test func phoneHoldsThePictureOnItsScreen() {
+        let l = SlideshowGeometry.layout(media: CGSize(width: 1170, height: 2532), canvas: frame, fit: .fill, marginPercent: 0,
+                                         cornerPercent: 30, device: .phone)
+        let body = try! #require(l.body)
+        // Upright, inside the frame with the minimum margin (5 % of 1080 = 54 px), centred.
+        #expect(!l.landscape)
+        #expect(body.y >= 54 && body.y + body.h <= 1080 - 54 + 2)
+        #expect(abs((body.x + body.w / 2) - 960) <= 2)
+        // Screen inset by the bezel on every side, 9 × 19.5.
+        #expect(l.screen.x == body.x + Int(l.bezel) && l.screen.y == body.y + Int(l.bezel))
+        #expect(l.screen.w == body.w - 2 * Int(l.bezel) && l.screen.h == body.h - 2 * Int(l.bezel))
+        #expect(abs(Double(l.screen.h) / Double(l.screen.w) - 19.5 / 9) < 0.03)
+        // Fill covers the screen; the device's corners replace the corner setting.
+        #expect(l.picture.visibleW == l.screen.w && l.picture.visibleH == l.screen.h)
+        #expect(l.picture.x == l.screen.x && l.picture.y == l.screen.y)
+        #expect(abs(l.screenRadius - 0.14 * Double(l.screen.w)) < 0.01)
+        #expect(l.bodyRadius == l.screenRadius + l.bezel)
+        // All even, for 4:2:0 video.
+        #expect([l.screen.x, l.screen.y, l.screen.w, l.screen.h, l.picture.visibleW, l.picture.visibleH].allSatisfy { $0 % 2 == 0 })
+    }
+
+    @Test func widePictureLaysThePhoneDown() {
+        let l = SlideshowGeometry.layout(media: CGSize(width: 4032, height: 3024), canvas: frame, fit: .fit, marginPercent: 10,
+                                         cornerPercent: 0, device: .phone)
+        #expect(l.landscape)
+        #expect(l.screen.w > l.screen.h)
+        // Fit: the whole 4:3 picture, as tall as the screen, centred on it.
+        #expect(l.picture.visibleH == l.screen.h && l.picture.visibleW < l.screen.w)
+        #expect(abs((l.picture.x + l.picture.visibleW / 2) - (l.screen.x + l.screen.w / 2)) <= 2)
+        let body = try! #require(l.body)
+        #expect(body.x >= 192 && body.x + body.w <= 1920 - 192 + 2)
+    }
+
     @Test func colorsAndTrims() {
         #expect(HexColor.ffmpeg("#FCF6ED") == "0xFCF6ED")
         #expect(HexColor.normalized("#abc") == "#AABBCC")

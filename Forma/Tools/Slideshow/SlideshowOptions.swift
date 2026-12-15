@@ -18,6 +18,10 @@ struct SlideshowOptions: Codable, Equatable, Sendable {
     var backgroundHex = "#000000"
     var keepSound = true
     var codec: SlideshowCodec = .h264
+    /// 4b: each picture on the screen of a drawn phone (finish and camera as chosen).
+    var device: SlideshowDevice = .none
+    var deviceFinish: SlideshowDeviceFinish = .black
+    var phoneStyle: SlideshowPhoneStyle = .island
     /// Part of each video to show, by path. Set by the window's trim sheet or the CLI's --trim; never saved.
     var trims: [String: MediaTrim] = [:]
 
@@ -30,6 +34,6 @@ struct SlideshowOptions: Codable, Equatable, Sendable {
         let shape = aspect == .custom ? "\(customAspectWidth):\(customAspectHeight)" : aspect == .auto ? "auto" : aspect.label
         let res = resolution == .matchLargest ? "taille d'origine" : resolution.label.replacingOccurrences(of: " (4K)", with: "")
         let secs = clampedSeconds == clampedSeconds.rounded() ? "\(Int(clampedSeconds)) s" : MediaFormatting.shortSeconds(clampedSeconds)
-        return "\(res) · \(shape) · \(secs)"
+        return "\(res) · \(shape) · \(secs)" + (device == .phone ? " · téléphone" : "")
     }
 }

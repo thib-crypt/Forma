@@ -27,7 +27,8 @@ struct SlideshowRunner: ToolRunner {
             marginPercent: SlideshowGeometry.clampMargin(options.marginPercent),
             cornerPercent: SlideshowGeometry.clampCorner(options.cornerRadiusPercent),
             backgroundHex: HexColor.normalized(options.backgroundHex) ?? "#000000",
-            keepSound: options.keepSound, codec: options.codec)
+            keepSound: options.keepSound, codec: options.codec,
+            device: options.device, finish: options.deviceFinish, phoneStyle: options.phoneStyle)
         let base = ToolNaming.custom(options.outputName, ext: "mp4") ?? ToolNaming.slideshow(first: first)
         let destination = try ctx.destination(base: base, ext: "mp4", near: first)
         let temp = ctx.temporary(for: destination)
