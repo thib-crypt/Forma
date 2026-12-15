@@ -274,5 +274,11 @@ struct FormaShortcuts: AppShortcutsProvider {
                     shortTitle: "Annuler", systemImageName: "arrow.uturn.backward")
         AppShortcut(intent: OptimizeClipboardIntent(), phrases: ["Optimiser le presse-papiers avec \(.applicationName)"],
                     shortTitle: "Presse-papiers", systemImageName: "doc.on.clipboard")
+        AppShortcut(intent: CombinePDFsIntent(), phrases: ["Combiner des PDF avec \(.applicationName)", "Réunir des PDF avec \(.applicationName)"],
+                    shortTitle: "Combiner des PDF", systemImageName: "doc.on.doc")
+        AppShortcut(intent: SplitPDFIntent(), phrases: ["Diviser un PDF avec \(.applicationName)", "Séparer les pages d'un PDF avec \(.applicationName)"],
+                    shortTitle: "Diviser un PDF", systemImageName: "scissors")
+        AppShortcut(intent: ImagesToPDFIntent(), phrases: ["Faire un PDF d'images avec \(.applicationName)", "Mettre des images en PDF avec \(.applicationName)"],
+                    shortTitle: "Images en PDF", systemImageName: "doc.richtext")
     }
 }

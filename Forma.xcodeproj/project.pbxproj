@@ -131,6 +131,7 @@
 		FA530991DF590D5C5B44053A /* CombinePDFsOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D782C6E7EB328F1E7234D8FA /* CombinePDFsOptions.swift */; };
 		FA75104A7010B2ADAE5F7790 /* SplitPDFEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AAC4BA76A21EAF196E92389 /* SplitPDFEngine.swift */; };
 		FAF4AD3621D94D35496EAA04 /* GroupContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93EE1DBBF46442507F25A7FB /* GroupContainer.swift */; };
+		FAFEBB258211BF452AD3E7C8 /* ToolIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 509F723EEED63A0C423BFC88 /* ToolIntents.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -209,6 +210,7 @@
 		4CA2F55BC6FF26452C6D9905 /* FormaTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FormaTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4F9D54D1B7305D2BBA311357 /* MenuConfigPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuConfigPublisher.swift; sourceTree = "<group>"; };
 		5073E8C540FC1383827A536B /* ToolID.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolID.swift; sourceTree = "<group>"; };
+		509F723EEED63A0C423BFC88 /* ToolIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolIntents.swift; sourceTree = "<group>"; };
 		52AFB9541834F5E67BCF3750 /* ClipboardRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardRules.swift; sourceTree = "<group>"; };
 		57A5D7800258AC27B9ED8595 /* Drop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Drop.swift; sourceTree = "<group>"; };
 		6246784DFF019E7619D33617 /* PreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewView.swift; sourceTree = "<group>"; };
@@ -540,6 +542,7 @@
 			isa = PBXGroup;
 			children = (
 				7B95842B20C472272AE86999 /* Intents.swift */,
+				509F723EEED63A0C423BFC88 /* ToolIntents.swift */,
 			);
 			path = Intents;
 			sourceTree = "<group>";
@@ -794,6 +797,7 @@
 				2E45FF3ABF4CA171D8CEC0A5 /* SplitPDFView.swift in Sources */,
 				F495E1BB4E88C423D5142CCD /* ToolContext.swift in Sources */,
 				DA071DA925812DF68F6BB52C /* ToolID.swift in Sources */,
+				FAFEBB258211BF452AD3E7C8 /* ToolIntents.swift in Sources */,
 				4A48C45940B930A934319631 /* ToolJobs.swift in Sources */,
 				F97B0D2205071E4E40B96D43 /* ToolListViews.swift in Sources */,
 				D7E6609D931688474F9A500B /* ToolRequests.swift in Sources */,

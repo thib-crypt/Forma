@@ -227,6 +227,40 @@
 				<string>public.item</string>
 			</array>
 		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Forma — Combiner des PDF</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>combinePDFs</string>
+			<key>NSPortName</key>
+			<string>Forma</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>com.adobe.pdf</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Forma — Images en PDF</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>imagesToPDF</string>
+			<key>NSPortName</key>
+			<string>Forma</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.image</string>
+			</array>
+		</dict>
 	</array>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>

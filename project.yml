@@ -128,6 +128,16 @@ targets:
             NSPortName: Forma
             NSRequiredContext: {}
             NSSendFileTypes: [public.item]
+          - NSMenuItem: { default: "Forma — Combiner des PDF" }
+            NSMessage: combinePDFs
+            NSPortName: Forma
+            NSRequiredContext: {}
+            NSSendFileTypes: [com.adobe.pdf]
+          - NSMenuItem: { default: "Forma — Images en PDF" }
+            NSMessage: imagesToPDF
+            NSPortName: Forma
+            NSRequiredContext: {}
+            NSSendFileTypes: [public.image]
     settings:
       base:
         PRODUCT_NAME: Forma
