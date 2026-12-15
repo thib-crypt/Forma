@@ -224,6 +224,7 @@ targets:
     sources:
       - path: FormaTests
       - path: Forma/Shared
+      - path: Forma/Engines/DeviceMockup.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.thibault.forma.tests

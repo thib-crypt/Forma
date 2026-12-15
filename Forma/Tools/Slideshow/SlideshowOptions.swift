@@ -1,7 +1,7 @@
 import Foundation
 
 /// Options of « Diaporama ». Defaults are the reference app's (3 s per image, 16:9, 1080p, fit, black, sound kept,
-/// H.264).
+/// H.264, no device).
 struct SlideshowOptions: Codable, Equatable, Sendable {
     /// Blank = `<first> (diaporama).mp4`.
     var outputName = ""
@@ -22,6 +22,10 @@ struct SlideshowOptions: Codable, Equatable, Sendable {
     var device: SlideshowDevice = .none
     var deviceFinish: SlideshowDeviceFinish = .black
     var phoneStyle: SlideshowPhoneStyle = .island
+    /// 4b: the mockup picture used when `device` is `.mockup` (its screen is found in it, or set by hand below).
+    var mockupPath = ""
+    /// The mockup's screen set by hand, in its pixels; nil = found automatically. Cleared when another mockup is chosen.
+    var mockupScreen: MockupScreen?
     /// Part of each video to show, by path. Set by the window's trim sheet or the CLI's --trim; never saved.
     var trims: [String: MediaTrim] = [:]
 
@@ -34,6 +38,7 @@ struct SlideshowOptions: Codable, Equatable, Sendable {
         let shape = aspect == .custom ? "\(customAspectWidth):\(customAspectHeight)" : aspect == .auto ? "auto" : aspect.label
         let res = resolution == .matchLargest ? "taille d'origine" : resolution.label.replacingOccurrences(of: " (4K)", with: "")
         let secs = clampedSeconds == clampedSeconds.rounded() ? "\(Int(clampedSeconds)) s" : MediaFormatting.shortSeconds(clampedSeconds)
-        return "\(res) · \(shape) · \(secs)" + (device == .phone ? " · téléphone" : "")
+        let frame = device == .phone ? " · téléphone" : device == .mockup ? " · maquette" : ""
+        return "\(res) · \(shape) · \(secs)" + frame
     }
 }
