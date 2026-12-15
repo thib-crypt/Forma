@@ -115,7 +115,7 @@ final class TranscriptionModels {
         state = WhisperEngine.modelInstalled ? .installed : Self.partialFraction().map(State.paused) ?? .notInstalled
     }
 
-    static let totalBytes = WhisperCLI.modelBytes + WhisperCLI.vadBytes
+    nonisolated static let totalBytes = WhisperCLI.modelBytes + WhisperCLI.vadBytes
 
     /// Downloads (or resumes) the voice detector, then the model.
     func download() {
@@ -160,7 +160,7 @@ final class TranscriptionModels {
         state = .notInstalled
     }
 
-    private static func partialFraction() -> Double? {
+    nonisolated private static func partialFraction() -> Double? {
         let part = WhisperEngine.modelPath.appendingPathExtension("part")
         guard let size = (try? FileManager.default.attributesOfItem(atPath: part.path)[.size] as? NSNumber)?.int64Value, size > 0 else { return nil }
         return Double(size + WhisperCLI.vadBytes) / Double(totalBytes)

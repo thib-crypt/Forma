@@ -194,6 +194,7 @@ extension CLI {
         for link in links {
             let t0 = Date()
             let transcript = subs ? transcription : nil
+            let quality = quality
             let r: Result<DownloadedVideo, Error> = blocking {
                 try await DownloadJob.run(link: link, probe: nil, quality: quality, folder: folder, transcript: transcript,
                                           binary: binary, ctx: ctx) { p in
