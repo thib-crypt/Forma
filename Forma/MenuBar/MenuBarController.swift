@@ -471,15 +471,23 @@ final class MenuBarController: NSObject {
         return true
     }
 
-    /// Files dropped on the tile of a tool that is not a pipeline mode: they open in its page of the main window.
+    /// Files dropped on the tile of a tool that is not a pipeline mode. A tool that works without its window
+    /// (`runsInBackground`) runs at once with its saved options: one file at a time, or all of them in Finder name order
+    /// for the tools that assemble. The others (Organiser les pages), or too few files to assemble, open its page.
     @discardableResult
     func accept(_ urls: [URL], tool: ToolID) -> Bool {
         droppedDuringDrag = true
         let files = Pipeline.expand(urls.filter(\.isFileURL))
-        guard files.contains(where: tool.takes) else {
+        let taken = files.filter(tool.takes)
+        guard !taken.isEmpty else {
             NSSound.beep()
             post(.init(text: "Rien pour « \(tool.label) »", symbol: "exclamationmark.circle", isError: true))
             return false
+        }
+        if tool.runsInBackground, taken.count >= tool.minimumMenuInputs {
+            JobCenter.shared.submit(.tool(tool, source: .menuBar, paths: taken.map(\.path)))
+            post(.init(text: "\(taken.count > 1 ? "\(taken.count) fichiers" : "1 fichier") · \(tool.label)", symbol: "checkmark.circle.fill"))
+            return true
         }
         close(animated: false)
         AppModel.shared.open(tool)
