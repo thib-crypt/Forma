@@ -36,6 +36,8 @@ final class BackgroundJob: Identifiable {
     let request: ExternalRequest
     var title: String
     var mode: ProcessMode
+    /// `.tool` jobs: the tool that runs (see ToolJobs.swift).
+    let tool: ToolID?
     var state: State = .queued
     var total = 0
     var completed = 0
@@ -75,7 +77,9 @@ final class BackgroundJob: Identifiable {
         id = request.id
         self.request = request
         mode = request.mode
+        tool = request.action == .tool ? request.tool : nil
         title = request.action == .upload ? "Envoi sur Drop"
+            : request.action == .tool ? request.tool?.label ?? "Outil"
             : RequestPlanner.title(mode: request.mode, target: request.target.flatMap(FormatCatalog.format), preset: request.overrides?.preset)
     }
 
@@ -107,6 +111,7 @@ final class BackgroundJob: Identifiable {
 
     /// "12 fichiers · −64 %"
     var summary: String {
+        if let s = toolSummary { return s }
         if isUploadOnly {
             if state == .cancelled { return "Annulé · \(uploads.count) sur \(total) envoyé\(uploads.count > 1 ? "s" : "")" }
             if total == 0 { return failures.first?.message ?? "Aucun fichier à envoyer" }
@@ -151,7 +156,7 @@ final class JobCenter {
 
     @discardableResult
     func submit(_ request: ExternalRequest, trusted: Bool = true) -> BackgroundJob {
-        let job = BackgroundJob(request: request)
+        let job = BackgroundJob(request: request.normalized)
         job.trusted = trusted
         jobs.append(job)
         trim()
@@ -206,6 +211,13 @@ final class JobCenter {
         let request = next.request
         let trusted = next.trusted
         next.task = Task { [weak self] in
+            if request.action == .tool, let self {
+                await self.executeTool(next, prefs: prefs, trusted: trusted)
+                next.state = Task.isCancelled ? .cancelled : .finished
+                next.finishedAt = Date()
+                self.finish(next)
+                return
+            }
             let planned = await Task.detached(priority: .userInitiated) {
                 Result { try RequestPlanner.plan(request, prefs: prefs, trusted: trusted) }
             }.value

@@ -372,8 +372,13 @@ enum CLI {
         case "clipboard": r.action = .clipboard
         case "watch": r.action = .watch
         case "upload", "drop": r.action = .upload; r.drop = DropOptions()
+        case "tool":
+            guard let t = it.next().flatMap(ToolID.resolve) else { fputs("Outil inconnu. Exemples : combine-pdfs, images-to-pdf, split-pdf.\n", stderr); return 2 }
+            r.action = .tool; r.tool = t
+        case let v where toolCommands[v] != nil: r.action = .tool; r.tool = toolCommands[v]
         default: fputs(requestUsage, stderr); return 2
         }
+        var local: RequestLocalMode?
         let prefs = PreferencesStore.loadSnapshot()
         var o = RequestOverrides()
         while let a = it.next() {
@@ -402,6 +407,11 @@ enum CLI {
             case "--no-recursive": r.recursive = false
             case "--reveal": r.reveal = true
             case "--batch": r.batch = it.next().flatMap(UUID.init(uuidString:))
+            case "--option", "--options", "-O":
+                guard let v = it.next(), let given = requestToolOptions(a, v) else { fputs("--option attend clé=valeur, --options un objet JSON.\n", stderr); return 2 }
+                r.toolOptions = (r.toolOptions ?? [:]).merging(given) { _, new in new }
+            case "--dry-run": local = .dryRun
+            case "--here": local = .here
             default:
                 if a.hasPrefix("-") { fputs("Option inconnue : \(a)\n", stderr); return 2 }
                 r.paths.append(URL(fileURLWithPath: (a as NSString).expandingTildeInPath).standardizedFileURL.path)
@@ -409,7 +419,8 @@ enum CLI {
         }
         if !o.isEmpty { r.overrides = o }
         if r.action == .recipe, r.recipe == nil { fputs("Précisez --recipe <nom>.\n", stderr); return 2 }
-        if [.process, .recipe, .open, .watch, .upload].contains(r.action), r.paths.isEmpty { fputs("Aucun fichier.\n", stderr); return 2 }
+        if [.process, .recipe, .open, .watch, .upload, .tool].contains(r.action), r.paths.isEmpty { fputs("Aucun fichier.\n", stderr); return 2 }
+        if let local { return requestLocally(r, local) }
         do {
             guard let inbox = GroupContainer.inbox, let url = GroupContainer.requestURL(r.id) else { throw GroupContainer.GroupError.unavailable }
             try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
@@ -434,9 +445,12 @@ enum CLI {
 
     static let requestUsage = """
     forma request <convert|compress|upscale|recipe|open|undo|clipboard|watch|upload> [options] <fichiers…>
+    forma request tool <outil> | <commande d'outil> [--option clé=valeur…] [--options '{json}'] <fichiers…>
       --to <fmt>  --recipe <nom>  --preset <nom>  -q <1-100>  --max <px>
       --dest alongside|clipboard|default|<dossier>  --only image,video,…  --no-recursive  --reveal
       --drop [--expiry 7d]     envoie les résultats sur Drop (avec « upload » : les fichiers tels quels)
+      --dry-run                affiche la demande et ce qu'elle ferait, sans rien envoyer
+      --here                   (outils) exécute la demande dans ce terminal, par le même chemin que l'app
 
     """
 

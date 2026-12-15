@@ -16,6 +16,12 @@ final class ToolContext: @unchecked Sendable {
     let outputOverride: URL?
     /// Replace an existing file instead of picking a free name (CLI `--overwrite`).
     let overwrite: Bool
+    /// Put before and after the base name of every result (watched folders' prefix and suffix).
+    let namePrefix: String
+    let nameSuffix: String
+    /// Move the inputs of each recorded run to the Trash (watched folders' « supprimer les originaux »). They are
+    /// listed in the history entry, so undo puts them back.
+    let trashInputs: Bool
 
     private let onProgress: @Sendable (Double) -> Void
     private let lock = NSLock()
@@ -26,12 +32,17 @@ final class ToolContext: @unchecked Sendable {
     private var lastEmit = Date.distantPast
 
     init(tool: ToolID, origin: HistoryOrigin, batch: UUID = UUID(), outputOverride: URL? = nil, overwrite: Bool = false,
+         namePrefix: String = "", nameSuffix: String = "", trashInputs: Bool = false,
          progress: @escaping @Sendable (Double) -> Void = { _ in }) {
         self.tool = tool
         self.origin = origin
         self.batch = batch
         self.outputOverride = outputOverride
         self.overwrite = overwrite
+        // No folders and no hidden files through a prefix or a suffix.
+        self.namePrefix = String(namePrefix.replacingOccurrences(of: "/", with: "-").drop { $0 == "." })
+        self.nameSuffix = nameSuffix.replacingOccurrences(of: "/", with: "-")
+        self.trashInputs = trashInputs
         self.onProgress = progress
     }
 
@@ -71,6 +82,7 @@ final class ToolContext: @unchecked Sendable {
     /// on disk and not handed out earlier in this run, unless `overwrite`.
     func destination(base: String, ext: String, near input: URL) throws -> URL {
         let fm = FileManager.default
+        let base = namePrefix + base + nameSuffix
         var folder = input.deletingLastPathComponent()
         if let o = outputOverride {
             if o.hasDirectoryPath || o.isDirectory || o.pathExtension.isEmpty {
@@ -141,10 +153,19 @@ final class ToolContext: @unchecked Sendable {
     @discardableResult
     func record(inputs: [URL], outputs: [URL], formatName: String = "PDF", note: String? = nil, started: Date) -> UUID? {
         guard let first = inputs.first, !outputs.isEmpty else { return nil }
+        let inputSize = inputs.reduce(Int64(0)) { $0 + $1.fileSize }
+        if trashInputs {
+            for input in inputs where !outputs.contains(input) && FileManager.default.fileExists(atPath: input.path) {
+                var inTrash: NSURL?
+                if (try? FileManager.default.trashItem(at: input, resultingItemURL: &inTrash)) != nil, let t = inTrash as URL? {
+                    lock.withLock { trashed.append(TrashedFile(original: input.path, trash: t.path)) }
+                }
+            }
+        }
         let entry = HistoryEntry(
             id: UUID(), date: Date(), tool: tool, origin: origin, batch: batch, input: first,
             inputs: inputs.count > 1 ? inputs : [],
-            inputSize: inputs.reduce(Int64(0)) { $0 + $1.fileSize },
+            inputSize: inputSize,
             outputs: outputs.map { HistoryOutput(path: $0.path, size: $0.fileSize) },
             formatName: formatName, trashed: lock.withLock { trashed }, note: note,
             duration: Date().timeIntervalSince(started))

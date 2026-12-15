@@ -18,6 +18,13 @@ enum RequestAction: String, Codable, Sendable {
     case settings       // open the Finder settings tab
     case upload         // send the files as they are to Drop (any type, folders are zipped)
     case refresh        // re-publish the menu configuration (after `forma drop login`)
+    case tool           // run `tool` (a sidebar tool that has a runner) with `toolOptions`, in the background
+
+    /// Unknown actions (a newer Forma wrote the request) open the files in the window: nothing is processed by surprise.
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = RequestAction(rawValue: raw) ?? .open
+    }
 }
 
 enum RequestDestination: Codable, Hashable, Sendable {
@@ -73,6 +80,11 @@ struct ExternalRequest: Codable, Identifiable, Sendable {
     var reveal: Bool?
     /// Send the results (or, for `.upload`, the files themselves) to Drop. `nil` = don't.
     var drop: DropOptions?
+    /// `.tool`: the tool to run. `nil` when absent or unknown to this version (the job then fails with a message).
+    var tool: ToolID?
+    /// `.tool`: options of the tool, as the JSON of its `Options` (missing fields keep the tool's saved options, then
+    /// its defaults). Written as a plain JSON object in the request file.
+    var toolOptions: [String: JSONValue]?
 
     init(source: RequestSource, action: RequestAction = .process, mode: ProcessMode = .convert, target: String? = nil,
          paths: [String] = []) {
@@ -81,6 +93,59 @@ struct ExternalRequest: Codable, Identifiable, Sendable {
         self.mode = mode
         self.target = target
         self.paths = paths
+    }
+
+    /// A request that runs a tool on files.
+    static func tool(_ tool: ToolID, source: RequestSource, paths: [String], options: [String: JSONValue]? = nil) -> ExternalRequest {
+        var r = ExternalRequest(source: source, action: .tool, paths: paths)
+        r.tool = tool
+        r.toolOptions = options
+        return r
+    }
+
+    /// A `.tool` request for a pipeline tool (Convertir, Compresser, Agrandir) is an ordinary `.process` request:
+    /// `toolOptions["to"]` (or `"target"`) is the format, `"preset"` the compression preset.
+    var normalized: ExternalRequest {
+        guard action == .tool, let mode = tool?.processMode else { return self }
+        var r = self
+        r.action = .process
+        r.mode = mode
+        if r.target == nil { r.target = (toolOptions?["to"] ?? toolOptions?["target"])?.stringValue }
+        if let p = toolOptions?["preset"]?.stringValue.flatMap({ CompressionPreset(rawValue: $0.replacingOccurrences(of: "-", with: "_")) }) {
+            var o = r.overrides ?? RequestOverrides()
+            o.preset = p
+            r.overrides = o
+        }
+        r.tool = nil
+        r.toolOptions = nil
+        return r
+    }
+}
+
+extension ExternalRequest {
+    /// Tolerant decoding: a request written by an older (or newer) Forma, the CLI or an extension still reads.
+    /// Missing fields take their defaults; an unknown tool becomes `nil`; an unknown source counts as the CLI.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let source = (try? c.decodeIfPresent(String.self, forKey: .source)).flatMap(RequestSource.init(rawValue:)) ?? .cli
+        self.init(source: source)
+        if let v = try? c.decodeIfPresent(UUID.self, forKey: .id) { id = v }
+        if let v = try? c.decodeIfPresent(Date.self, forKey: .date) { date = v }
+        action = try c.decodeIfPresent(RequestAction.self, forKey: .action) ?? .process
+        mode = (try? c.decodeIfPresent(ProcessMode.self, forKey: .mode)) ?? .convert
+        target = try? c.decodeIfPresent(String.self, forKey: .target)
+        kinds = (try? c.decodeIfPresent([String].self, forKey: .kinds))?.compactMap(MediaKind.init(rawValue:))
+        recipe = try? c.decodeIfPresent(UUID.self, forKey: .recipe)
+        batch = try? c.decodeIfPresent(UUID.self, forKey: .batch)
+        paths = (try? c.decodeIfPresent([String].self, forKey: .paths)) ?? []
+        recursive = try? c.decodeIfPresent(Bool.self, forKey: .recursive)
+        stagedDirectory = try? c.decodeIfPresent(String.self, forKey: .stagedDirectory)
+        overrides = try? c.decodeIfPresent(RequestOverrides.self, forKey: .overrides)
+        destination = try? c.decodeIfPresent(RequestDestination.self, forKey: .destination)
+        reveal = try? c.decodeIfPresent(Bool.self, forKey: .reveal)
+        drop = try? c.decodeIfPresent(DropOptions.self, forKey: .drop)
+        tool = (try? c.decodeIfPresent(String.self, forKey: .tool)).flatMap(ToolID.init(rawValue:))
+        toolOptions = try? c.decodeIfPresent([String: JSONValue].self, forKey: .toolOptions)
     }
 }
 

@@ -644,7 +644,7 @@ private struct BackgroundJobsCard: View {
         if let job {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    Image(systemName: job.isDone ? (job.failures.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill") : job.isUploadOnly || job.isSending ? "arrow.up.circle.fill" : job.mode.tileSymbol)
+                    Image(systemName: job.isDone ? (job.failures.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill") : job.isUploadOnly || job.isSending ? "arrow.up.circle.fill" : job.tool?.symbol ?? job.mode.tileSymbol)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(job.isDone ? (job.failures.isEmpty ? Color.green : Color.orange) : job.mode.tint)
                         .symbolEffect(.pulse, isActive: job.isActive)

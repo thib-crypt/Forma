@@ -139,10 +139,11 @@ final class RequestRouter {
 
     // MARK: Dispatch
 
-    func dispatch(_ r: ExternalRequest, trusted: Bool) {
+    func dispatch(_ request: ExternalRequest, trusted: Bool) {
+        let r = request.normalized
         let urls = r.paths.map { URL(fileURLWithPath: $0) }
         switch r.action {
-        case .process, .recipe, .upload:
+        case .process, .recipe, .upload, .tool:
             JobCenter.shared.submit(r, trusted: trusted)
         case .open:
             LaunchContext.becomeInteractive()
@@ -214,9 +215,11 @@ final class RequestRouter {
     // MARK: Public scheme
 
     /// `forma://convert?to=webp&path=/a.png&path=/b.png`, `forma://compress?preset=web_optimized&path=…`,
+    /// `forma://tool/combinePDFs?path=…&path=…` (any tool, see `ExternalRequest(toolLink:)`),
     /// `forma://upscale?path=…`, `forma://recipe?name=Web&path=…`, `forma://open?path=…`.
     /// For Raycast, Alfred, BetterTouchTool, Copia. Any web page can open such a link, so it never replaces originals.
     static func publicRequest(_ url: URL) -> ExternalRequest? {
+        if url.host()?.lowercased() == "tool" { return ExternalRequest(toolLink: url) }
         guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         let items = comps.queryItems ?? []
         func value(_ k: String) -> String? { items.first { $0.name == k }?.value }

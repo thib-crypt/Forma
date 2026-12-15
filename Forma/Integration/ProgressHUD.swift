@@ -164,7 +164,7 @@ private struct RunningCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: job.isUploadOnly || job.isSending ? "arrow.up.circle.fill" : job.mode.symbol)
+                Image(systemName: job.isUploadOnly || job.isSending ? "arrow.up.circle.fill" : job.symbol)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.tint)
                     .symbolEffect(.pulse, isActive: job.state == .running)
