@@ -269,6 +269,7 @@ struct VideoSettings: Codable, Equatable, Sendable {
     var trimEnd: Double? = nil
     var burnSubtitles = false                 // otherwise soft-mux when container allows
     var autoAttachSubtitles = true            // pick up foo.srt/foo.vtt next to foo.mp4
+    var subtitleStyle = SubtitleStyle()       // burned-in SRT/VTT: size, colour, position
     var gifFPS: Int = 15
     var gifWidth: Int = 640
     var gifColors: Int = 256

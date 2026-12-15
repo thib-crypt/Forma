@@ -208,7 +208,11 @@ enum MediaEngine {
             if let h = job.video.resolution.height, info.height > h { vf.append("scale=-2:\(h):flags=lanczos") }
             if let fps = job.video.frameRate, info.fps == 0 || Double(fps) < info.fps { vf.append("fps=\(fps)") }
             if job.video.playbackSpeed != 1 { vf.append("setpts=PTS/\(job.video.playbackSpeed)") }
-            if job.video.burnSubtitles, let sub { vf.append("subtitles='\(sub.path.replacingOccurrences(of: "'", with: "\\'"))'") }
+            if job.video.burnSubtitles, let sub {
+                // SRT/VTT take the style of Réglages › Vidéo; ASS/SSA keep their own.
+                let style = ["srt", "vtt"].contains(sub.pathExtension.lowercased()) ? ":force_style='\(job.video.subtitleStyle.forceStyle)'" : ""
+                vf.append("subtitles='\(sub.path.replacingOccurrences(of: "'", with: "\\'"))'" + style)
+            }
             let codecName = videoEncoder(job: job, forced: forcedV, hardware: hardware)
             if codecName == "libx264" || codecName == "h264_videotoolbox" || codecName == "mpeg2video" || codecName == "wmv2" { vf.append("format=yuv420p") }
 
