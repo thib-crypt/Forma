@@ -440,7 +440,7 @@ final class FolderWatcher {
         for o in outputs {
             guard let s = Self.stamp(o) else { continue }
             for f in folders where o.path.hasPrefix(f.path + "/") {
-                ledger.mark(f.id, path: o.path, size: s.size, modified: s.modified)
+                ledger.mark(f.id, path: o.path, size: s.size, modified: s.modified, output: true)
             }
         }
     }

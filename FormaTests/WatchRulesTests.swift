@@ -74,6 +74,25 @@ struct WatchRulesTests {
         #expect(l.count(gone) == 0)
     }
 
+    @Test("Registre : « Tout retraiter » et l'expiration gardent les résultats écrits dans le dossier")
+    func ledgerKeepsOutputs() throws {
+        var l = WatchLedger()
+        let id = UUID()
+        let now = Date(), old = now.addingTimeInterval(-WatchLedger.ttl - 10)
+        l.mark(id, path: "/in.jpg", size: 1, modified: now, at: old)
+        l.mark(id, path: "/in_compressé.jpg", size: 1, modified: now, at: old, output: true)
+        l.prune(keeping: [id], now: now)
+        #expect(l.count(id) == 1)
+        l.mark(id, path: "/in.jpg", size: 1, modified: now)
+        l.forget(id)
+        #expect(!l.contains(id, path: "/in.jpg", size: 1, modified: now))
+        #expect(l.contains(id, path: "/in_compressé.jpg", size: 1, modified: now))
+        // A ledger saved before this field reads as inputs.
+        let legacy = #"{"folders":{"\#(id.uuidString)":{"/a":{"size":1,"modified":0,"at":0}}},"scanned":[]}"#
+        let decoded = try JSONDecoder().decode(WatchLedger.self, from: Data(legacy.utf8))
+        #expect(decoded.count(id) == 1)
+    }
+
     @Test("Options : un dossier enregistré avant n'en a pas, des options partielles gardent leurs défauts")
     func optionsDecoding() throws {
         let partial = #"{"prefix":"web-","tool":"imagesToPDF","kinds":["image","hologram"],"destination":"elsewhere","batchWindow":-3}"#
