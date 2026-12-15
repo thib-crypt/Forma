@@ -30,6 +30,15 @@ struct FileListView: View {
             return .handled
         }
         .contextMenu(forSelectionType: FileItem.ID.self) { ids in
+            if model.mode == .convert {
+                let videos = model.items.filter { ids.contains($0.id) && $0.kind == .video }
+                let eligible = RowSubtitleActions.shared.eligible(videos).count
+                if !videos.isEmpty {
+                    Button(TranscribeAndBurn.menuTitle(count: eligible)) { RowSubtitleActions.shared.transcribeAndBurn(videos) }
+                        .disabled(eligible == 0)
+                    Divider()
+                }
+            }
             if !ids.isEmpty {
                 Button("Retirer de la liste") { model.remove(ids) }
             }
@@ -211,6 +220,21 @@ struct FileContextMenu: View {
         }
     }
 
+    /// « Transcrire et incruster » for this video, or for the selected videos when it is part of the selection.
+    @ViewBuilder
+    private var subtitleButtons: some View {
+        let actions = RowSubtitleActions.shared
+        let targets = model.selection.contains(item.id) && model.selection.count > 1
+            ? model.items.filter { model.selection.contains($0.id) && $0.kind == .video } : [item]
+        let eligible = actions.eligible(targets).count
+        Button(TranscribeAndBurn.menuTitle(count: max(1, eligible))) { actions.transcribeAndBurn(targets) }
+            .disabled(eligible == 0)
+        if item.subtitle != nil || item.subtitleJob != nil, item.status.isEditable {
+            Button("Retirer les sous-titres") { actions.clear([item]) }
+        }
+        Divider()
+    }
+
     var body: some View {
         if let out = item.outputs.first {
             Button("Afficher le résultat dans le Finder") { NSWorkspace.shared.activateFileViewerSelecting(item.outputs) }
@@ -234,6 +258,7 @@ struct FileContextMenu: View {
             Divider()
         }
         if item.outputs.isEmpty { dropButtons(for: [item.url]) }
+        if model.mode == .convert, item.kind == .video { subtitleButtons }
         Button("Afficher l'original dans le Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
         Button("Infos & métadonnées") { MetadataWindow.show(item.url) }
         Divider()

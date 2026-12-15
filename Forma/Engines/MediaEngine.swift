@@ -14,6 +14,11 @@ enum MediaEngine {
         var mode: ProcessMode
         var compress: Bool
         var near: URL
+        /// Subtitles attached to this video in Convertir: they replace the sidecar file and its burn setting.
+        var subtitle: SubtitleAttachment? = nil
+
+        /// Burned into the picture: the row's own choice, else Réglages › Vidéo.
+        var burnsSubtitles: Bool { subtitle?.burn ?? video.burnSubtitles }
     }
 
     // MARK: Probe
@@ -70,6 +75,9 @@ enum MediaEngine {
 
     static func process(_ job: Job, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         guard Tool.ffmpeg.isAvailable else { throw ToolError("FFmpeg n'est pas installé — `brew install ffmpeg`.") }
+        if let s = job.subtitle, !FileManager.default.fileExists(atPath: s.url.path) {
+            throw ToolError("Les sous-titres « \(s.url.lastPathComponent) » n'existent plus. Retirez-les ou choisissez-en d'autres dans les options de la vidéo.")
+        }
         let info = await probe(job.input)
         if job.format.kind == .audio && info.audioCodec == nil && job.inputKind == .video {
             throw ToolError("Cette vidéo n'a pas de piste audio à extraire.")
@@ -120,7 +128,7 @@ enum MediaEngine {
               case .video(let container, let forcedV, let forcedA, let extra) = job.format.writer,
               let vcodec = info.videoCodec, job.video.resolution == .original, job.video.frameRate == nil,
               job.video.playbackSpeed == 1, job.video.trimStart == nil, job.video.trimEnd == nil,
-              !job.video.burnSubtitles, job.image.watermark.resolved?.applyToVideos != true else { return nil }
+              !job.burnsSubtitles, job.image.watermark.resolved?.applyToVideos != true else { return nil }
         if let forcedV, normalizedCodec(forcedV) != vcodec { return nil }
         let ok: [String: Set<String>] = [
             "mp4": ["h264", "hevc", "av1", "mpeg4"], "mov": ["h264", "hevc", "prores", "mpeg4", "mjpeg"], "ipod": ["h264", "hevc"],
@@ -129,18 +137,32 @@ enum MediaEngine {
             "3gp": ["h264"], "3g2": ["h264"],
         ]
         guard let c = container, ok[c]?.contains(vcodec) == true else { return nil }
-        var args = ["-hide_banner", "-nostdin", "-y", "-progress", "pipe:1", "-nostats", "-i", job.input.path,
-                    "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy"]
+        var args = ["-hide_banner", "-nostdin", "-y", "-progress", "pipe:1", "-nostats", "-i", job.input.path]
+        // A subtitle track (the row's, else the sidecar file) goes in as is: the streams are still copied.
+        let softSub = subtitleFile(job).flatMap { url in softSubtitleCodec(container: c).map { (url, $0) } }
+        if let softSub { args += ["-i", softSub.0.path] }
+        args += ["-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy"]
         let audioOK: [String: Set<String>] = ["mp4": ["aac", "mp3", "alac", "ac3", "eac3", "opus", "flac"], "mov": ["aac", "mp3", "alac", "pcm_s16le", "pcm_s24le", "ac3"],
                                               "ipod": ["aac", "alac"], "matroska": [], "webm": ["opus", "vorbis"], "mpegts": ["aac", "mp3", "ac3", "mp2"]]
         if forcedA == "-" { args += ["-an"] }
         else if let a = info.audioCodec, c == "matroska" || audioOK[c]?.contains(a) == true { args += ["-c:a", "copy"] }
         else { args += audioCodecArgs(defaultAudio(container: c, forced: forcedA), settings: job.audio, bitrate: job.video.audioBitrate) }
+        if let softSub { args += ["-map", "1:s", "-c:s", softSub.1] }
         if vcodec == "hevc" && ["mp4", "mov", "ipod"].contains(c) { args += ["-tag:v", "hvc1"] }
         args += metadataArgs(job.image)
         args += extra.filter { $0 != "-tag:v" && $0 != "hvc1" }
         args += ["-f", c, out.path]
         return args
+    }
+
+    /// The subtitles of a video: those attached to its row, else the sidecar file (movie.srt / movie.vtt / movie.fr.srt …).
+    static func subtitleFile(_ job: Job) -> URL? {
+        job.subtitle?.url ?? (job.video.autoAttachSubtitles ? sidecarSubtitle(for: job.input) : nil)
+    }
+
+    /// The text codec of a subtitle track in a container, nil when it has none.
+    static func softSubtitleCodec(container: String?) -> String? {
+        ["mp4": "mov_text", "mov": "mov_text", "ipod": "mov_text", "matroska": "srt", "webm": "webvtt"][container ?? ""]
     }
 
     static func normalizedCodec(_ c: String) -> String {
@@ -197,10 +219,10 @@ enum MediaEngine {
             return a
 
         case .video(let container, let forcedV, let forcedA, let extra):
-            // Sidecar subtitles (movie.srt / movie.vtt / movie.fr.srt …)
-            let sub = job.video.autoAttachSubtitles ? sidecarSubtitle(for: job.input) : nil
+            let sub = subtitleFile(job)
+            let burn = job.burnsSubtitles
             var subInput: Int?
-            if let sub, !job.video.burnSubtitles { a += ["-i", sub.path]; subInput = inputCount; inputCount += 1 }
+            if let sub, !burn { a += ["-i", sub.path]; subInput = inputCount; inputCount += 1 }
             var wmInput: Int?
             let mark = job.image.watermark.resolved.flatMap { $0.applyToVideos ? $0 : nil }
             if let mark, FileManager.default.fileExists(atPath: mark.imagePath) {
@@ -209,14 +231,18 @@ enum MediaEngine {
 
             // Video filters
             var vf: [String] = []
+            if burn, let sub {
+                // On the source's timeline: before a speed change, and shifted by a trimmed start (`-ss` before `-i`
+                // starts the frames at 0). SRT/VTT take the style of Réglages › Vidéo; ASS/SSA keep their own.
+                let shift = job.video.trimStart.flatMap { $0 > 0 ? $0 : nil }
+                if let shift { vf.append(String(format: "setpts=PTS+%.3f/TB", shift)) }
+                let style = ["srt", "vtt"].contains(sub.pathExtension.lowercased()) ? ":force_style='\(job.video.subtitleStyle.forceStyle)'" : ""
+                vf.append("subtitles='\(sub.path.replacingOccurrences(of: "'", with: "\\'"))'" + style)
+                if shift != nil { vf.append("setpts=PTS-STARTPTS") }
+            }
             if let h = job.video.resolution.height, info.height > h { vf.append("scale=-2:\(h):flags=lanczos") }
             if let fps = job.video.frameRate, info.fps == 0 || Double(fps) < info.fps { vf.append("fps=\(fps)") }
             if job.video.playbackSpeed != 1 { vf.append("setpts=PTS/\(job.video.playbackSpeed)") }
-            if job.video.burnSubtitles, let sub {
-                // SRT/VTT take the style of Réglages › Vidéo; ASS/SSA keep their own.
-                let style = ["srt", "vtt"].contains(sub.pathExtension.lowercased()) ? ":force_style='\(job.video.subtitleStyle.forceStyle)'" : ""
-                vf.append("subtitles='\(sub.path.replacingOccurrences(of: "'", with: "\\'"))'" + style)
-            }
             let codecName = videoEncoder(job: job, forced: forcedV, hardware: hardware)
             if codecName == "libx264" || codecName == "h264_videotoolbox" || codecName == "mpeg2video" || codecName == "wmv2" { vf.append("format=yuv420p") }
 
@@ -250,9 +276,8 @@ enum MediaEngine {
                 if job.video.playbackSpeed != 1 { a += ["-af", atempo(job.video.playbackSpeed).joined(separator: ",")] }
             }
             // Soft subtitles
-            if let si = subInput {
-                let sc = ["mp4": "mov_text", "mov": "mov_text", "ipod": "mov_text", "matroska": "srt", "webm": "webvtt"][container ?? ""]
-                if let sc { a += ["-map", "\(si):s", "-c:s", sc] }
+            if let si = subInput, let sc = softSubtitleCodec(container: container) {
+                a += ["-map", "\(si):s", "-c:s", sc]
             }
             a += metadataArgs(job.image) + ["-max_muxing_queue_size", "4096"]
             if (codecName.contains("hevc") || codecName == "libx265"), ["mp4", "mov", "ipod"].contains(container ?? "") { a += ["-tag:v", "hvc1"] }

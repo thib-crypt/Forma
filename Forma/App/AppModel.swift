@@ -38,6 +38,8 @@ final class FileItem: Identifiable {
     var historyID: UUID?               // history entry of the last successful run (for undo)
     var dropLinks: [String] = []       // links on Drop (sent after processing, or by hand)
     var isSendingToDrop = false
+    var subtitle: SubtitleAttachment?  // Convertir, videos: subtitles of this file (RowSubtitleActions)
+    var subtitleJob: SubtitleJob?      // « Transcrire et incruster » under way, or the message it left
 
     init(url: URL) {
         self.url = url
@@ -186,12 +188,15 @@ final class AppModel {
     func store(for tool: ToolID) -> ToolStore? { toolStores[tool] }
 
     /// A tool of the sidebar (not Convertir / Compresser) is working, or a download.
-    var toolsAreWorking: Bool { toolStores.values.contains(where: \.isRunning) || DownloadStore.shared.isRunning }
+    var toolsAreWorking: Bool {
+        toolStores.values.contains(where: \.isRunning) || DownloadStore.shared.isRunning || RowSubtitleActions.shared.isBusy
+    }
 
     /// Stops every tool of the sidebar and the downloads (quitting).
     func stopTools() {
         for s in toolStores.values where s.isRunning { s.stop() }
         if DownloadStore.shared.isRunning { DownloadStore.shared.stop() }
+        RowSubtitleActions.shared.stopAll()
     }
 
     /// What the sidebar shows for a tool: its activity while it works, its number of files otherwise.
@@ -311,16 +316,27 @@ final class AppModel {
         if Task.isCancelled { item.status = .cancelled; return }
         item.status = .processing(0.02)
         item.startedAt = Date()
+        // « Transcrire et incruster » still working on this video: its subtitles come first.
+        if item.subtitleJob?.isActive == true {
+            await RowSubtitleActions.shared.waitUntilDone(item)
+            if Task.isCancelled { item.status = .cancelled; item.finishedAt = Date(); return }
+            if case .message(let message, isError: true)? = item.subtitleJob {
+                item.status = .failed("Sous-titres non créés : \(message)")
+                item.finishedAt = Date()
+                return
+            }
+        }
         var snapshot = snapshot
         RowPreset.apply(item.presetOverride, kind: item.kind, mode: mode, to: &snapshot)
         let url = item.url
         let override = item.overrideFormat
+        let subtitle = item.kind == .video ? item.subtitle : nil
         let throttle = ProgressThrottle()
         do {
             // Shared slots with JobCenter: a Finder job and this batch never double the load.
             let result = try await WorkLimits.run(item.kind) {
                 try await Pipeline.run(input: url, mode: mode, snapshot: snapshot, index: index, targetOverride: override,
-                                       origin: origin, batch: batch) { p in
+                                       origin: origin, batch: batch, subtitle: subtitle) { p in
                     guard throttle.shouldEmit(p) else { return }
                     Task { @MainActor in if case .processing = item.status { item.status = .processing(max(0.02, p)) } }
                 }
@@ -444,18 +460,24 @@ final class AppModel {
     // MARK: List management
 
     func remove(_ ids: Set<FileItem.ID>) {
+        let removed = items.filter { ids.contains($0.id) && !$0.status.isProcessing }
         setItems(items.filter { !ids.contains($0.id) || $0.status.isProcessing }, for: mode)
         selection.subtract(ids)
+        RowSubtitleActions.shared.discard(removed)
     }
 
     func clearFinished() {
+        let removed = items.filter(\.status.isFinished)
         setItems(items.filter { !$0.status.isFinished }, for: mode)
+        RowSubtitleActions.shared.discard(removed)
     }
 
     func removeAll() {
         guard !isRunning || runningMode != mode else { return }
+        let removed = items
         setItems([], for: mode)
         selection.removeAll()
+        RowSubtitleActions.shared.discard(removed)
     }
 
     func reset(_ item: FileItem) {

@@ -53,6 +53,9 @@ struct FileTableHeader: View {
                         .disabled(selected.isEmpty)
                 }
                 bulkPresetMenu
+                if model.mode == .convert, model.items.contains(where: { $0.kind == .video }) {
+                    bulkSubtitlesMenu
+                }
             }
             .controlSize(.small)
             HStack(spacing: C.spacing) {
@@ -115,6 +118,29 @@ struct FileTableHeader: View {
         .help(ks.count > 1 ? "Sélectionnez des fichiers d'un seul type (images, vidéos ou audio)." : "Préréglage des fichiers sélectionnés")
     }
 
+    /// « Sous-titres » of the selection, or of every video: « Transcrire et incruster », or back to none.
+    private var bulkSubtitlesMenu: some View {
+        let actions = RowSubtitleActions.shared
+        let videos = model.items.filter { $0.kind == .video }
+        let selectedVideos = selected.filter { $0.kind == .video }
+        let selectedEligible = actions.eligible(selectedVideos).count
+        let allEligible = actions.eligible(videos).count
+        let withSubtitles = selectedVideos.filter { ($0.subtitle != nil || $0.subtitleJob != nil) && $0.status.isEditable }
+        return Menu("Sous-titres…") {
+            Button(selectedEligible > 0 ? "Transcrire et incruster : la sélection (\(selectedEligible))" : "Transcrire et incruster : la sélection") {
+                actions.transcribeAndBurn(selectedVideos)
+            }
+            .disabled(selectedEligible == 0)
+            Button("Transcrire et incruster : toutes les vidéos (\(allEligible))") { actions.transcribeAndBurn(videos) }
+                .disabled(allEligible == 0)
+            Divider()
+            Button("Retirer les sous-titres de la sélection") { actions.clear(withSubtitles) }
+                .disabled(withSubtitles.isEmpty)
+        }
+        .fixedSize()
+        .help("Sous-titres des vidéos : transcrits sur ce Mac (moteur et langue de Transcrire), puis incrustés à la conversion")
+    }
+
     private func setPreset(_ id: String?) {
         for item in selected where !item.status.isProcessing { item.presetOverride = id }
     }
@@ -156,12 +182,15 @@ struct FileTableRow: View {
                     } else if let note = item.note {
                         Text(note).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
                     }
+                    if mode == .convert, item.kind == .video { RowSubtitleLine(item: item) }
                 }
                 Button { showInfo = true } label: { Image(systemName: "info.circle") }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                     .help("Métadonnées de l'original et du résultat")
                     .popover(isPresented: $showInfo, arrowEdge: .bottom) { MetadataComparePopover(item: item) }
-                if item.kind == .video {
+                if item.kind == .video, mode == .convert {
+                    VideoOptionsButton(item: item)   // its own subtitles, « Transcrire et incruster »
+                } else if item.kind == .video {
                     Button { WindowRouter.shared.showSettings(tab: .video) } label: { Image(systemName: "slider.horizontal.3") }
                         .buttonStyle(.plain).foregroundStyle(.secondary)
                         .help("Options vidéo (Réglages › Vidéo)")

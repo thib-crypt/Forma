@@ -77,6 +77,8 @@ final class EstimateStore {
     func snapshot(for item: FileItem, mode: ProcessMode, base: ProcessingSnapshot) -> ProcessingSnapshot {
         var s = base
         RowPreset.apply(item.presetOverride, kind: item.kind, mode: mode, to: &s)
+        // Subtitles burned into this video only: a re-encode, never a stream copy.
+        if item.kind == .video, let sub = item.subtitle { s.video.burnSubtitles = sub.burn }
         return s
     }
 
@@ -88,7 +90,8 @@ final class EstimateStore {
             settings = ((try? JSONEncoder().encode(base)) ?? Data()).hashValue
             settingsCache = (base, settings)
         }
-        return "\(item.url.path)|\(item.size)|\(mode.rawValue)|\(item.targetOverride ?? "")|\(item.presetOverride ?? "")|\(settings)"
+        let subtitles = item.subtitle.map { $0.burn ? "burn" : "track" } ?? ""
+        return "\(item.url.path)|\(item.size)|\(mode.rawValue)|\(item.targetOverride ?? "")|\(item.presetOverride ?? "")|\(settings)|\(subtitles)"
     }
 
     func state(_ key: String) -> State? { states[key] }
