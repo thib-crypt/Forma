@@ -236,6 +236,10 @@ struct ImageOptionTests {
         #expect(CoverArtNames.find(in: ["Folder.JPG", "cover.png", "a.mp3"], names: names) == "Folder.JPG")
         #expect(CoverArtNames.find(in: ["front.png"], names: names) == "front.png")
         #expect(CoverArtNames.find(in: ["back.jpg"], names: names) == nil)
+        #expect(CoverArtNames.find(in: ["Cover.PNG"], names: names) == "Cover.PNG")
+        let defaults = CoverArtNames.names(from: CoverArtNames.defaultList)
+        #expect(CoverArtNames.find(in: ["AlbumArt.jpg", "x.mp3"], names: defaults) == "AlbumArt.jpg")
+        #expect(CoverArtNames.find(in: ["AlbumArt.jpg"], names: CoverArtNames.names(from: "front.jpg")) == nil)
     }
 
     /// A white 20 × 10 picture with a dark 6 × 4 block at (8, 3), and a few near-white pixels.

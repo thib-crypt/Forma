@@ -185,6 +185,15 @@ final class AppModel {
     /// The list of a tool that is not a pipeline mode.
     func store(for tool: ToolID) -> ToolStore? { toolStores[tool] }
 
+    /// A tool of the sidebar (not Convertir / Compresser) is working, or a download.
+    var toolsAreWorking: Bool { toolStores.values.contains(where: \.isRunning) || DownloadStore.shared.isRunning }
+
+    /// Stops every tool of the sidebar and the downloads (quitting).
+    func stopTools() {
+        for s in toolStores.values where s.isRunning { s.stop() }
+        if DownloadStore.shared.isRunning { DownloadStore.shared.stop() }
+    }
+
     /// What the sidebar shows for a tool: its activity while it works, its number of files otherwise.
     func activity(for tool: ToolID) -> (count: Int, working: Bool, progress: Double, paused: Bool) {
         if let m = tool.processMode {

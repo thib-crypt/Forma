@@ -307,16 +307,27 @@ enum CoverArtNames {
         list.components(separatedBy: CharacterSet(charactersIn: " ,;\n\t")).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
-    /// First file of `names` present in `directory` (case-insensitive). A name without extension matches .jpg, .jpeg, .png.
+    /// Names 1.x also looked for, kept while the list is the default one.
+    static let legacyExtras = ["artwork", "album", "albumart"]
+
+    /// The names to look for: the list, plus the 1.x names when it is the default list.
+    static func names(from list: String) -> [String] {
+        let names = parse(list)
+        return names == parse(defaultList) ? names + legacyExtras : names
+    }
+
+    /// First file of `names` present in `directory` (case-insensitive). A name without extension, or with a picture
+    /// extension (`cover.jpg`), matches .jpg, .jpeg and .png, the exact name first.
     static func find(in directoryListing: [String], names: [String]) -> String? {
         let lower = Dictionary(directoryListing.map { ($0.lowercased(), $0) }, uniquingKeysWith: { a, _ in a })
+        let pictures = ["jpg", "jpeg", "png"]
+        // Exact names first, in order; then the same names in another picture format (cover.png for cover.jpg).
+        for name in names { if let hit = lower[name.lowercased()] { return hit } }
         for name in names {
-            let n = name.lowercased()
-            if (n as NSString).pathExtension.isEmpty {
-                for ext in ["jpg", "jpeg", "png"] { if let hit = lower["\(n).\(ext)"] { return hit } }
-            } else if let hit = lower[n] {
-                return hit
-            }
+            let n = name.lowercased(), ext = (n as NSString).pathExtension
+            guard ext.isEmpty || pictures.contains(ext) else { continue }
+            let stem = ext.isEmpty ? n : (n as NSString).deletingPathExtension
+            for e in pictures { if let hit = lower["\(stem).\(e)"] { return hit } }
         }
         return nil
     }

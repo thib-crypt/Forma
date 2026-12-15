@@ -153,6 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static func showSettings() { WindowRouter.shared.showSettings() }
 
     func applicationWillTerminate(_ notification: Notification) {
+        ProcessRunner.terminateAll()
         OutputResolver.removeTempDirectories()
     }
 
@@ -252,6 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         MainActor.assumeIsolated {
             !PreferencesStore.shared.prefs.showInMenuBar && !JobCenter.shared.isBusy && !ProgressHUD.shared.isVisible
+                && !AppModel.shared.toolsAreWorking
         }
     }
 
@@ -265,7 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
-            guard AppModel.shared.isRunning || JobCenter.shared.isBusy else { return .terminateNow }
+            guard AppModel.shared.isRunning || JobCenter.shared.isBusy || AppModel.shared.toolsAreWorking else { return .terminateNow }
             let alert = NSAlert()
             alert.messageText = "Un traitement est en cours"
             alert.informativeText = "Quitter maintenant annulera les fichiers en cours."
@@ -273,6 +275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.addButton(withTitle: "Annuler")
             if alert.runModal() == .alertFirstButtonReturn {
                 AppModel.shared.cancel()
+                AppModel.shared.stopTools()
                 JobCenter.shared.cancelAll()
                 return .terminateNow
             }
