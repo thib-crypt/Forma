@@ -97,26 +97,24 @@ enum DownloadJob {
     }
 }
 
-/// « Télécharger une vidéo » for the CLI (and, later, Shortcuts): each input is a web link.
+/// « Télécharger une vidéo » as a runner (registry, requests): each input is a web link. Options are the tool's own
+/// (`Preferences.tools.videoDownload`); the transcript, when asked, uses the options of « Transcrire ».
+/// The CLI calls `DownloadJob` itself, to report link by link.
 struct VideoDownloadRunner: ToolRunner {
     static let tool = ToolID.videoDownload
+    static var defaults: VideoDownloadOptions { VideoDownloadOptions() }
 
-    struct Options: Codable, Equatable, Sendable {
-        var download = VideoDownloadOptions()
-        /// Used when `download.includeTranscript` and the site has no subtitles.
-        var transcription = TranscribeOptions()
-    }
-    static var defaults: Options { Options() }
-
-    func run(_ inputs: [URL], _ options: Options, _ ctx: ToolContext) async throws -> [URL] {
+    func run(_ inputs: [URL], _ options: VideoDownloadOptions, _ ctx: ToolContext) async throws -> [URL] {
+        let links = inputs.filter { !$0.isFileURL }
+        guard !links.isEmpty else { throw ToolError("Télécharger une vidéo prend des liens web, pas des fichiers.") }
         guard let binary = await YtDlp.locate() else { throw DownloadError(failure: .toolMissing, detail: "") }
-        let folder = ctx.outputOverride ?? options.download.destination
+        let folder = ctx.outputOverride ?? options.destination
+        let transcription = options.includeTranscript ? PreferencesStore.loadSnapshot().tools.transcribe : nil
         var written: [URL] = []
-        for link in inputs {
+        for link in links {
             try ctx.checkCancelled()
-            let r = try await DownloadJob.run(link: link.absoluteString, probe: nil, quality: options.download.quality, folder: folder,
-                                              transcript: options.download.includeTranscript ? options.transcription : nil,
-                                              binary: binary, ctx: ctx, onProgress: { _ in })
+            let r = try await DownloadJob.run(link: link.absoluteString, probe: nil, quality: options.quality, folder: folder,
+                                              transcript: transcription, binary: binary, ctx: ctx, onProgress: { _ in })
             written.append(r.file)
             if let t = r.transcript { written.append(t) }
         }
