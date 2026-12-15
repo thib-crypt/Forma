@@ -22,13 +22,15 @@ struct SlideshowRunner: ToolRunner {
         let largest = items.map(\.size).max { $0.width * $0.height < $1.width * $1.height } ?? .zero
         let canvas = SlideshowGeometry.canvas(ratio: ratio, resolution: options.resolution, largest: largest,
                                               marginPercent: options.marginPercent)
-        let settings = MediaAssembly.SlideshowSettings(
+        let mockup = options.device == .mockup ? try Self.mockup(options) : nil
+        var settings = MediaAssembly.SlideshowSettings(
             canvas: canvas, secondsPerImage: options.clampedSeconds, fit: options.fit,
             marginPercent: SlideshowGeometry.clampMargin(options.marginPercent),
             cornerPercent: SlideshowGeometry.clampCorner(options.cornerRadiusPercent),
             backgroundHex: HexColor.normalized(options.backgroundHex) ?? "#000000",
             keepSound: options.keepSound, codec: options.codec,
             device: options.device, finish: options.deviceFinish, phoneStyle: options.phoneStyle)
+        settings.mockup = mockup
         let base = ToolNaming.custom(options.outputName, ext: "mp4") ?? ToolNaming.slideshow(first: first)
         let destination = try ctx.destination(base: base, ext: "mp4", near: first)
         let temp = ctx.temporary(for: destination)
@@ -48,6 +50,19 @@ struct SlideshowRunner: ToolRunner {
         ctx.record(inputs: inputs, outputs: [out], formatName: "MP4", note: parts.joined(separator: " · "), started: started)
         ctx.progress(1)
         return [out]
+    }
+
+    /// The mockup picture of the options, read, with its screen found (or set by hand).
+    static func mockup(_ options: SlideshowOptions) throws -> DeviceMockup {
+        let path = options.mockupPath.trimmingCharacters(in: .whitespaces)
+        guard !path.isEmpty else {
+            throw ToolError("Choisissez l'image de la maquette : Options › Appareil › Choisir une maquette…")
+        }
+        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw ToolError("La maquette « \(url.lastPathComponent) » est introuvable. Choisissez-la de nouveau.")
+        }
+        return try MockupLibrary.load(url, manualScreen: options.mockupScreen)
     }
 
     /// What the engine needs of each input: images upright, videos rotated, with their part to show.

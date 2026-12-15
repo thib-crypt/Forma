@@ -80,7 +80,10 @@ enum SizeEstimator {
         s.dpi = nil
         func encode(_ url: URL) async throws -> Int64 {
             let job = ImageEngine.Job(input: url, inputClass: .raster, format: format, settings: s, mode: mode, compress: compress, near: dir)
-            return try await ImageEngine.process(job, progress: { _ in }).reduce(Int64(0)) { $0 + $1.url.fileSize }
+            // The encoder writes next to the system's temp folder, not in `dir`: its results are removed here.
+            let produced = try await ImageEngine.process(job, progress: { _ in })
+            defer { produced.forEach { try? FileManager.default.removeItem(at: $0.url) } }
+            return produced.reduce(Int64(0)) { $0 + $1.url.fileSize }
         }
         let bytes = try await encode(sample)
         guard bytes > 0 else { return nil }

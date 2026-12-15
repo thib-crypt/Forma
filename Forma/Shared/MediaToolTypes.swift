@@ -418,11 +418,17 @@ enum SlideshowCodec: String, Codable, CaseIterable, Identifiable, Sendable {
     var label: String { self == .h264 ? "H.264 (compatible partout)" : "HEVC (H.265, plus léger)" }
 }
 
-/// Diaporama 4b: each picture shown on the screen of a drawn device.
+/// Diaporama 4b: each picture shown on the screen of a drawn phone, or of a mockup picture chosen by the user.
 enum SlideshowDevice: String, Codable, CaseIterable, Identifiable, Sendable {
-    case none, phone
+    case none, phone, mockup
     var id: String { rawValue }
-    var label: String { self == .none ? "Aucun" : "Téléphone" }
+    var label: String {
+        switch self {
+        case .none: "Aucun"
+        case .phone: "Téléphone"
+        case .mockup: "Maquette"
+        }
+    }
 }
 
 enum SlideshowDeviceFinish: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -473,6 +479,8 @@ struct SlideshowLayout: Equatable, Hashable, Sendable {
     var bezel = 0.0
     /// The device lies on its side (wide picture): the camera is on the left.
     var landscape = false
+    /// The device is a mockup picture (drawn from the file, not by Forma).
+    var mockup = false
 
     /// Clips need a still laid over them (corners, device).
     var needsOverlay: Bool { body != nil || screenRadius >= 1 }
@@ -578,9 +586,13 @@ enum SlideshowGeometry {
     static let deviceMinimumMargin = 5.0
 
     /// Where a picture goes: on its own (rounded by `cornerPercent`) or on the screen of a device, which then takes
-    /// the place of the picture (fit or fill apply inside the screen; the corners are the device's).
+    /// the place of the picture (fit or fill apply inside the screen; the corners are the device's). A mockup needs
+    /// `mockup` (its size and screen); without it, the picture goes on its own.
     static func layout(media: CGSize, canvas: CGSize, fit: SlideshowFit, marginPercent: Double, cornerPercent: Double,
-                       device: SlideshowDevice) -> SlideshowLayout {
+                       device: SlideshowDevice, mockup: SlideshowMockup? = nil) -> SlideshowLayout {
+        if device == .mockup, let mockup {
+            return mockupLayout(media: media, canvas: canvas, fit: fit, marginPercent: marginPercent, mockup: mockup)
+        }
         guard device == .phone else {
             let p = placement(media: media, canvas: canvas, fit: fit, marginPercent: marginPercent)
             return SlideshowLayout(picture: p, screen: SlideshowRect(x: p.x, y: p.y, w: p.visibleW, h: p.visibleH),
@@ -602,6 +614,26 @@ enum SlideshowGeometry {
                                body: SlideshowRect(x: body.x, y: body.y, w: body.visibleW, h: body.visibleH),
                                bodyRadius: radius + Double(bezel), bezel: Double(bezel), landscape: landscape)
     }
+
+    /// A mockup picture, upright as it is (never turned), fitted inside the margin; the picture fits or fills its
+    /// screen. The screen is rounded outwards to even pixels, so a filled picture always covers it.
+    static func mockupLayout(media: CGSize, canvas: CGSize, fit: SlideshowFit, marginPercent: Double, mockup m: SlideshowMockup) -> SlideshowLayout {
+        let body = placement(media: CGSize(width: max(1, m.width), height: max(1, m.height)), canvas: canvas, fit: .fit,
+                             marginPercent: marginPercent)
+        let sx = Double(body.visibleW) / Double(max(1, m.width)), sy = Double(body.visibleH) / Double(max(1, m.height))
+        let s = m.screen
+        let x0 = evenFloor(Double(body.x) + Double(s.x) * sx), y0 = evenFloor(Double(body.y) + Double(s.y) * sy)
+        let x1 = min(Int(canvas.width), evenCeil(Double(body.x) + Double(s.x + s.width) * sx))
+        let y1 = min(Int(canvas.height), evenCeil(Double(body.y) + Double(s.y + s.height) * sy))
+        let screen = SlideshowRect(x: x0, y: y0, w: max(2, x1 - x0), h: max(2, y1 - y0))
+        var picture = placement(media: media, canvas: CGSize(width: screen.w, height: screen.h), fit: fit, marginPercent: 0)
+        picture.x += screen.x
+        picture.y += screen.y
+        return SlideshowLayout(picture: picture, screen: screen, screenRadius: s.cornerRadius * min(sx, sy),
+                               body: SlideshowRect(x: body.x, y: body.y, w: body.visibleW, h: body.visibleH), mockup: true)
+    }
+
+    private static func evenCeil(_ v: Double) -> Int { Int((v / 2).rounded(.up)) * 2 }
 
     // MARK: ffmpeg filters
 

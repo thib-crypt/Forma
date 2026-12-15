@@ -51,6 +51,7 @@ enum RequestPlanner {
         var recipe: Recipe?
         if r.action == .recipe {
             guard let id = r.recipe, let found = prefs.recipes.first(where: { $0.id == id }) else { throw PlanError.unknownRecipe }
+            if found.isChain { throw ToolError("La recette « \(found.name) » enchaîne des outils : elle passe par RecipeChains.plan.") }
             recipe = found
             mode = found.mode
             apply(found.overrides, to: &snap, mode: mode)

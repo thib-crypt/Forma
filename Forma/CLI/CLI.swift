@@ -480,6 +480,7 @@ enum CLI {
             return 0
         }
         guard let recipe = prefs.recipes.named(name) else { fputs("Recette inconnue : \(name). Voir `forma run --list`.\n", stderr); return 2 }
+        if recipe.isChain { return runChain(recipe, Array(args.dropFirst()), prefs: prefs) }
         let json = args.contains("--json")
         let paths = args.dropFirst().filter { !$0.hasPrefix("--") }.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath).standardizedFileURL.path }
         guard !paths.isEmpty else { fputs("forma run <recette> <fichiers…> [--json]\n", stderr); return 2 }
@@ -594,6 +595,8 @@ enum CLI {
                     var d = e.action.rawValue
                     if e.action == .process { d += " \(e.mode.rawValue)" + (e.target.map { " → \($0)" } ?? "") }
                     if let k = e.kinds { d += " [\(k.map(\.rawValue).joined(separator: ","))]" }
+                    if let t = e.tool { d += " \(t.rawValue)" + (e.toolOptions?.jsonData.flatMap { String(data: $0, encoding: .utf8) }.map { " \($0)" } ?? "") }
+                    if e.drop != nil, e.action != .upload { d += " + Drop" }
                     if let p = e.preset { d += " preset=\(p.rawValue)" }
                     print(pad + t + "    · " + d)
                 case .submenu(let t, _, let c):
@@ -673,9 +676,11 @@ enum CLI {
                       [--fit fit|fill] [--margin 0-40] [--corner-radius 0-50] [--background #RRGGBB]
                       [--codec h264|hevc] [--mute] [--trim DÉBUT:FIN]… [--device none|phone]
                       [--finish black|silver|natural] [--camera pill|hole] [--name <nom>] [-o <fichier|dossier>]
+                      [--mockup <image.png>] [--mockup-screen X,Y,L,H[,R]]
                                un film MP4 à 30 im/s : « <premier> (diaporama).mp4 ». Sans --aspect, 16:9 tourné
                                dans le sens de la plupart des fichiers ; --trim une fois vaut pour toutes les vidéos ;
-                               --device phone montre chaque image sur l'écran d'un téléphone dessiné.
+                               --device phone montre chaque image sur l'écran d'un téléphone dessiné, --mockup dans
+                               l'écran d'une maquette (PNG dont l'écran est transparent ou uni, trouvé tout seul).
       Ces commandes acceptent aussi --overwrite, --json et --quiet. Il faut FFmpeg (brew install ffmpeg).
     OUTILS IMAGE
       forma crop <images|pdf…> [--top N] [--bottom N] [--left N] [--right N] [--auto-trim] [--fuzz 0-50]
@@ -691,7 +696,7 @@ enum CLI {
     \(speechWebUsage)
 
     RECETTES & INTÉGRATION FINDER
-      forma run <recette> <fichiers…> [--json]   applique une recette (forma run --list)
+      forma run <recette> <fichiers…> [--json] [--dry-run]   applique une recette (forma run --list)
       forma request <convert|compress|upscale|recipe|open|undo|clipboard> [options] <fichiers…>
                                confie le travail à Forma en arrière-plan, comme le menu du Finder
       forma drop <fichiers…> [--expiry 7d] [--direct]   envoie sur Drop et copie le lien (forma drop --help)

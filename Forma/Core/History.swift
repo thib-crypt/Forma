@@ -233,7 +233,7 @@ final class HistoryStore: @unchecked Sendable {
     // MARK: Writes
 
     func record(_ e: HistoryEntry) {
-        guard enabled else { return }
+        guard enabled, !HistoryMute.contains(e.batch) else { return }
         let enc = JSONEncoder()
         let outputs = String(data: (try? enc.encode(e.outputs)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
         let trashed = String(data: (try? enc.encode(e.trashed)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"

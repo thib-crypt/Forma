@@ -138,6 +138,16 @@ targets:
             NSPortName: Forma
             NSRequiredContext: {}
             NSSendFileTypes: [public.image]
+          - NSMenuItem: { default: "Forma — Assembler des vidéos" }
+            NSMessage: combineVideos
+            NSPortName: Forma
+            NSRequiredContext: {}
+            NSSendFileTypes: [public.movie]
+          - NSMenuItem: { default: "Forma — Fusionner l'audio" }
+            NSMessage: mergeAudio
+            NSPortName: Forma
+            NSRequiredContext: {}
+            NSSendFileTypes: [public.audio]
     settings:
       base:
         PRODUCT_NAME: Forma
@@ -247,6 +257,8 @@ targets:
     sources:
       - path: FormaTests
       - path: Forma/Shared
+      - path: Forma/Integration/Recipes.swift
+      - path: Forma/Engines/DeviceMockup.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.thibault.forma.tests

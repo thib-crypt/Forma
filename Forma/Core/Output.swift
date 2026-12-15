@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import os
 
 /// File-name patterns: {original} {date} {datetime} {year} {month} {day} {time} {camera} {iso} {width} {height} {format}
 /// {index} {sequence} {sequence:N} {sequence:N+k}. The rendering itself is `NamingTokens` (shared, tested).
@@ -83,13 +84,36 @@ enum OutputResolver {
         }
     }
 
-    /// A unique temp file in the same volume as `near` (so the final move is atomic and instant).
+    /// A unique temp file in the same volume as `near` (so the final move is atomic and instant). The system makes a
+    /// new folder for each `itemReplacementDirectory` call and never removes it: one folder per volume is made here
+    /// and reused, and `removeTempDirectories()` takes the empty ones away when the app quits or a command ends.
     static func tempURL(ext: String, near: URL) -> URL {
         let fm = FileManager.default
-        let dir = (try? fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: near, create: true))
-            ?? fm.temporaryDirectory.appendingPathComponent("Forma", isDirectory: true)
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let parent = near.hasDirectoryPath ? near : near.deletingLastPathComponent()
+        let volume = (try? parent.resourceValues(forKeys: [.volumeURLKey]))?.volume?.path
+        let dir = tempDirectories.withLock { dirs -> URL in
+            if let volume, let d = dirs[volume], fm.fileExists(atPath: d.path) { return d }
+            let d = (try? fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: near, create: true))
+                ?? fm.temporaryDirectory.appendingPathComponent("Forma", isDirectory: true)
+            try? fm.createDirectory(at: d, withIntermediateDirectories: true)
+            if let volume { dirs[volume] = d }
+            return d
+        }
         return dir.appendingPathComponent("forma-\(UUID().uuidString)").appendingPathExtension(ext)
+    }
+
+    private static let tempDirectories = OSAllocatedUnfairLock<[String: URL]>(initialState: [:])
+
+    /// Removes the folders `tempURL` made, when nothing was left in them.
+    static func removeTempDirectories() {
+        let dirs = tempDirectories.withLock { dirs -> [URL] in
+            defer { dirs = [:] }
+            return Array(dirs.values)
+        }
+        let fm = FileManager.default
+        for d in dirs where (try? fm.contentsOfDirectory(atPath: d.path))?.isEmpty == true {
+            try? fm.removeItem(at: d)
+        }
     }
 
     /// « Garder les dates d'origine »: creation, modification and « date d'ajout » of `src` given to `dst`.

@@ -13,9 +13,9 @@ final class ShareViewController: NSViewController {
         model.context = extensionContext
         model.load(extensionContext?.inputItems as? [NSExtensionItem] ?? [])
         let host = NSHostingView(rootView: ShareView(model: model))
-        host.frame = NSRect(x: 0, y: 0, width: 400, height: 520)
+        host.frame = NSRect(x: 0, y: 0, width: 400, height: 560)
         view = host
-        preferredContentSize = NSSize(width: 400, height: 520)
+        preferredContentSize = NSSize(width: 400, height: 560)
     }
 }
 
@@ -38,6 +38,9 @@ final class ShareModel {
     var target: String?          // nil = default per kind
     var preset: CompressionPreset?
     var recipe: UUID?
+    /// A sidebar tool (same entries as the Finder menu); `toolVariant` indexes its menu variants (nil = its settings).
+    var tool: ToolID?
+    var toolVariant: Int?
     var destination: Int = 0     // 0 alongside, 1 shares folder, 2 clipboard
     var sending = false
     /// "Envoyer": the files go to Drop as they are (any type).
@@ -59,6 +62,33 @@ final class ShareModel {
     var allFiles: Bool { !items.isEmpty && items.allSatisfy { $0.fileURL != nil } }
     var totalSize: Int64 { items.compactMap(\.size).reduce(0, +) }
     var recipes: [RecipeSummary] { config.recipes.filter { r in r.showInShare && kinds.contains { r.accepts($0) } } }
+
+    /// What the items look like to the Finder menu (kinds and extensions, without opening anything).
+    var selection: SelectionSummary {
+        var s = SelectionSummary()
+        for item in items {
+            guard let kind = item.kind else { s.unsupported += 1; continue }
+            s.counts[kind, default: 0] += 1
+            if let ext = item.fileURL?.pathExtension.lowercased() ?? item.typeIdentifier.flatMap({ UTType($0)?.preferredFilenameExtension }) {
+                s.exts.insert(ext)
+            }
+        }
+        s.scanned = items.count
+        return s
+    }
+
+    /// The tools of the Finder menu for these items. A tool that opens its window needs real files (copies made for
+    /// the share would be left behind).
+    var toolChoices: [ToolID] { MenuBuilder.tools(for: selection).filter { $0.runsInBackground || allFiles } }
+
+    /// A tool that works without its window is selected (destination and Drop apply).
+    var toolRunsInBackground: Bool { tool?.runsInBackground ?? true }
+
+    func select(tool t: ToolID?) {
+        tool = t
+        toolVariant = nil
+        if t != nil { recipe = nil }
+    }
 
     /// Format chips: favourites of the (single) detected kind, then its popular formats.
     var formatChoices: [FormatDescriptor] {
@@ -121,24 +151,18 @@ final class ShareModel {
     func send() {
         guard !sending, !items.isEmpty else { return }
         sending = true
-        var r = ExternalRequest(source: .share, mode: mode)
-        if sendOnly {
-            r.action = .upload
-            r.drop = DropOptions(expiry: dropExpiry)
-        } else if let recipe {
-            r.action = .recipe
-            r.recipe = recipe
-        } else {
-            r.target = mode == .convert ? target : nil
-            if mode == .compress, let preset { r.overrides = RequestOverrides(preset: preset) }
+        let choice: ShareChoice
+        if sendOnly { choice = .upload }
+        else if let recipe { choice = .recipe(recipe) }
+        else if let tool { choice = .tool(tool, options: toolVariant.flatMap { tool.menuVariants.indices.contains($0) ? tool.menuVariants[$0].options : nil }) }
+        else { choice = .process(mode, target: target, preset: preset) }
+        let dest: RequestDestination = switch destination {
+        case 0: .alongside
+        case 2: .clipboard
+        default: config.sharesFolder.map { .folder($0) } ?? .alongside
         }
-        if alsoDrop, !sendOnly { r.drop = DropOptions(expiry: dropExpiry) }
-        switch destination {
-        case 0: r.destination = .alongside
-        case 2: r.destination = .clipboard
-        default: r.destination = config.sharesFolder.map { .folder($0) } ?? .alongside
-        }
-        let request = r
+        let drop = sendOnly || alsoDrop ? DropOptions(expiry: dropExpiry) : nil
+        let request = ExternalRequest.share(choice, destination: dest, drop: drop)
         let items = self.items
         Task.detached {
             do {

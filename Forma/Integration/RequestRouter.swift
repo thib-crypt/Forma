@@ -148,7 +148,9 @@ final class RequestRouter {
         case .open:
             LaunchContext.becomeInteractive()
             AppDelegate.showMainWindow()
-            let n = AppModel.shared.add(urls, mode: r.target == nil ? nil : r.mode, autoStart: false)
+            // A tool that needs its window (« Organiser les pages… » in the Finder or Share menus): its page, with the files.
+            let n = r.tool.map { AppModel.shared.drop(urls, on: $0) }
+                ?? AppModel.shared.add(urls, mode: r.target == nil ? nil : r.mode, autoStart: false)
             if n == 0 { Toast.show("Aucun fichier compatible dans la sélection", symbol: "exclamationmark.triangle") }
         case .undo:
             undo(batch: r.batch)

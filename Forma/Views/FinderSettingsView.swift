@@ -330,40 +330,47 @@ struct RecipeEditor: View {
                     Picker("Icône", selection: $recipe.symbol) {
                         ForEach(Recipe.symbols, id: \.self) { Label($0, systemImage: $0).labelStyle(.iconOnly).tag($0) }
                     }
-                    Picker("Action", selection: $recipe.mode) {
-                        ForEach(ProcessMode.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
-                    }
-                }
-                if recipe.mode != .compress {
-                    Section {
-                        ForEach(recipe.mode == .upscale ? [MediaKind.image] : [MediaKind.image, .video, .audio, .office], id: \.self) { kind in
-                            Picker(kind.label, selection: target(kind)) {
-                                Text(recipe.mode == .upscale ? "Format d'origine" : "Ne pas traiter").tag("")
-                                Divider()
-                                ForEach(FormatCatalog.outputs(for: kind)) { Text($0.name).tag($0.id) }
-                            }
+                    RecipeTypePicker(recipe: $recipe)
+                    if recipe.steps == nil {
+                        Picker("Action", selection: $recipe.mode) {
+                            ForEach(ProcessMode.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
                         }
-                    } header: {
-                        Text(recipe.mode == .upscale ? "Format de sortie" : "Convertir")
-                    } footer: {
-                        if recipe.mode == .convert { Text("Les fichiers d'un type sans format choisi sont ignorés par la recette.") }
                     }
                 }
-                Section("Réglages") {
-                    Picker("Préréglage (images)", selection: $recipe.overrides.preset) {
-                        Text("Réglage actuel").tag(CompressionPreset?.none)
-                        ForEach(CompressionPreset.allCases.filter { $0 != .custom }) { Text($0.label).tag(Optional($0)) }
+                if recipe.steps != nil {
+                    RecipeStepsSection(recipe: $recipe)
+                } else {
+                    if recipe.mode != .compress {
+                        Section {
+                            ForEach(recipe.mode == .upscale ? [MediaKind.image] : [MediaKind.image, .video, .audio, .office], id: \.self) { kind in
+                                Picker(kind.label, selection: target(kind)) {
+                                    Text(recipe.mode == .upscale ? "Format d'origine" : "Ne pas traiter").tag("")
+                                    Divider()
+                                    ForEach(FormatCatalog.outputs(for: kind)) { Text($0.name).tag($0.id) }
+                                }
+                            }
+                        } header: {
+                            Text(recipe.mode == .upscale ? "Format de sortie" : "Convertir")
+                        } footer: {
+                            if recipe.mode == .convert { Text("Les fichiers d'un type sans format choisi sont ignorés par la recette.") }
+                        }
                     }
-                    OptionalNumber(title: "Qualité (1–100)", value: $recipe.overrides.quality, placeholder: "Réglage actuel", range: 1...100)
-                    OptionalNumber(title: "Taille maximale (px)", value: $recipe.overrides.maxDimension, placeholder: "Inchangée", range: 16...20000)
-                    OptionalNumber(title: "Poids maximal (Ko)", value: $recipe.overrides.targetSizeKB, placeholder: "Aucun", range: 10...500_000)
-                    Picker("Métadonnées", selection: $recipe.overrides.metadata) {
-                        Text("Réglage actuel").tag(MetadataMode?.none)
-                        ForEach(MetadataMode.allCases) { Text($0.label).tag(Optional($0)) }
-                    }
-                    if recipe.mode == .compress {
-                        Toggle("Remplacer les originaux (Corbeille)", isOn: Binding(get: { recipe.overrides.replaceOriginals ?? false },
-                                                                                    set: { recipe.overrides.replaceOriginals = $0 ? true : nil }))
+                    Section("Réglages") {
+                        Picker("Préréglage (images)", selection: $recipe.overrides.preset) {
+                            Text("Réglage actuel").tag(CompressionPreset?.none)
+                            ForEach(CompressionPreset.allCases.filter { $0 != .custom }) { Text($0.label).tag(Optional($0)) }
+                        }
+                        OptionalNumber(title: "Qualité (1–100)", value: $recipe.overrides.quality, placeholder: "Réglage actuel", range: 1...100)
+                        OptionalNumber(title: "Taille maximale (px)", value: $recipe.overrides.maxDimension, placeholder: "Inchangée", range: 16...20000)
+                        OptionalNumber(title: "Poids maximal (Ko)", value: $recipe.overrides.targetSizeKB, placeholder: "Aucun", range: 10...500_000)
+                        Picker("Métadonnées", selection: $recipe.overrides.metadata) {
+                            Text("Réglage actuel").tag(MetadataMode?.none)
+                            ForEach(MetadataMode.allCases) { Text($0.label).tag(Optional($0)) }
+                        }
+                        if recipe.mode == .compress {
+                            Toggle("Remplacer les originaux (Corbeille)", isOn: Binding(get: { recipe.overrides.replaceOriginals ?? false },
+                                                                                        set: { recipe.overrides.replaceOriginals = $0 ? true : nil }))
+                        }
                     }
                 }
                 Section {
@@ -410,7 +417,7 @@ struct RecipeEditor: View {
                     onSave(recipe); dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(recipe.mode == .convert && recipe.targets.isEmpty)
+                .disabled(recipe.steps.map { RecipeChainRules.problem($0) != nil } ?? (recipe.mode == .convert && recipe.targets.isEmpty))
             }
             .padding()
         }

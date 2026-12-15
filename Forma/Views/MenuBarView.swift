@@ -229,8 +229,9 @@ extension ToolID {
     }
 }
 
-/// A tile for a tool that is not a pipeline mode: dropped files open in its page of the main window (its result is
-/// built there, with its options), a click opens that page.
+/// A tile for a tool that is not a pipeline mode. Dropped files run in the background with the tool's saved options
+/// when it works without its window (`runsInBackground`), or open in its page (Organiser les pages). A click opens
+/// that page, where its options are set.
 private struct ToolDropTile: View {
     let tool: ToolID
     var compact = false
@@ -260,7 +261,8 @@ private struct ToolDropTile: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.85)
-                Text(model.store(for: tool).map { $0.items.isEmpty ? "Ouvre la fenêtre" : "\($0.items.count) dans la liste" } ?? "")
+                Text(model.store(for: tool).map { $0.items.isEmpty ? (tool.runsInBackground ? "Traite au dépôt" : "Ouvre la fenêtre")
+                                                                   : "\($0.items.count) dans la liste" } ?? "")
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -289,7 +291,9 @@ private struct ToolDropTile: View {
         .dropDestination(for: URL.self) { urls, _ in
             MenuBarController.shared.accept(urls, tool: tool)
         } isTargeted: { targeted = $0 }
-        .help("Déposez des fichiers pour « \(tool.label) » : ils s'ouvrent dans la fenêtre de Forma. Clic droit pour changer les tuiles.")
+        .help(tool.runsInBackground
+              ? "Déposez des fichiers : « \(tool.label) » les traite aussitôt avec ses réglages. Clic pour ouvrir l'outil, clic droit pour changer les tuiles."
+              : "Déposez des fichiers pour « \(tool.label) » : ils s'ouvrent dans la fenêtre de Forma. Clic droit pour changer les tuiles.")
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
     }
