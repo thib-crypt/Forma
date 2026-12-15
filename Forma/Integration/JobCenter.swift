@@ -318,7 +318,8 @@ final class JobCenter {
 
     // MARK: Drop
 
-    private func startUpload(_ url: URL, job: BackgroundJob, entry: UUID?) {
+    /// Also used by the tool and recipe-chain jobs (ToolJobs.swift, RecipeChains.swift).
+    func startUpload(_ url: URL, job: BackgroundJob, entry: UUID?) {
         guard let options = job.dropOptions, !Task.isCancelled else { return }
         let prefs = PreferencesStore.shared.prefs.drop
         let origin = RequestPlanner.origin(of: job.request.source)
@@ -348,7 +349,7 @@ final class JobCenter {
     }
 
     /// Waits for the uploads, then copies the link(s) and opens them if asked.
-    private func finishUploads(_ job: BackgroundJob) async {
+    func finishUploads(_ job: BackgroundJob) async {
         for t in job.uploadTasks { await t.value }
         job.uploadTasks.removeAll()
         guard let options = job.dropOptions, !Task.isCancelled else { return }

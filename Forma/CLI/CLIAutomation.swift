@@ -43,6 +43,7 @@ extension CLI {
             let options = plan.options.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
             print("  options : \(options)")
             print("  sortie : \(plan.outputFolder?.path ?? "à côté du premier fichier")\(plan.copyToClipboard ? " · copiée dans le presse-papiers" : "")")
+            if let d = plan.drop { print("  Drop : résultats envoyés\(d.expiry.map { ", expiration \($0.label.lowercased())" } ?? ""), lien copié") }
             return 0
         }
         guard !plan.units.isEmpty else { fputs("✗ Aucun fichier que « \(plan.tool.label) » accepte.\n", stderr); return 1 }
@@ -50,12 +51,16 @@ extension CLI {
         let started = Date()
         let sem = DispatchSemaphore(value: 0)
         let failures = Counter()
-        let run = ToolJobRun(plan: plan, batch: UUID())
+        let batch = UUID()
+        let run = ToolJobRun(plan: plan, batch: batch)
+        let links = LinkBox()
         Task.detached {
             await run.run { event in
-                guard case .finished(let i, let result, _) = event else { return }
+                guard case .finished(let i, let result, let entries) = event else { return }
                 switch result {
-                case .success(let outs): for o in outs { print("✓ \(o.path) · \(o.fileSize.formattedBytes)") }
+                case .success(let outs):
+                    for o in outs { print("✓ \(o.path) · \(o.fileSize.formattedBytes)") }
+                    if let d = plan.drop { await links.upload(outs, options: d, prefs: prefs.drop, batch: batch, entry: entries.first) }
                 case .failure(let e):
                     failures.increment()
                     fputs("✗ \(plan.units[i].first?.lastPathComponent ?? "?") : \(e.localizedDescription)\n", stderr)
@@ -64,8 +69,34 @@ extension CLI {
             sem.signal()
         }
         sem.wait()
+        links.copyIfAsked(plan.drop, prefs: prefs.drop)
         print("\(plan.title) : \(String(format: "%.2f", Date().timeIntervalSince(started))) s")
         return failures.value == 0 ? 0 : failures.value == plan.units.count ? 1 : 9
+    }
+}
+
+/// Drop links made by a command (tools and recipe chains run in the terminal), copied at the end like the app does.
+final class LinkBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var made: [String] = []
+
+    func upload(_ files: [URL], options: DropOptions, prefs: DropPreferences, batch: UUID, entry: UUID?) async {
+        for f in files {
+            do {
+                let up = try await DropUploader.upload(f, options: options, prefs: prefs, origin: .cli, batch: batch, entry: entry)
+                lock.withLock { made.append(up.url) }
+                print("  ↑ \(up.url)")
+            } catch { fputs("✗ \(f.lastPathComponent) : \(error.localizedDescription)\n", stderr) }
+        }
+    }
+
+    var links: [String] { lock.withLock { made } }
+
+    func copyIfAsked(_ options: DropOptions?, prefs: DropPreferences) {
+        let all = links
+        guard let options, !all.isEmpty, options.copyLink ?? prefs.copyLink else { return }
+        MainActor.assumeIsolated { DropUploader.copy(all) }
+        print(all.count == 1 ? "Lien Drop copié dans le presse-papiers." : "\(all.count) liens Drop copiés dans le presse-papiers.")
     }
 }
 

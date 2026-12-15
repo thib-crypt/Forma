@@ -21,6 +21,8 @@ struct ToolJobPlan: Sendable {
     var outputFolder: URL?
     var reveal: Bool
     var copyToClipboard: Bool
+    /// Send every result to Drop once written, then copy the link(s) (nil = don't).
+    var drop: DropOptions?
 
     var inputs: [URL] { units.flatMap { $0 } }
 }
@@ -89,18 +91,24 @@ enum ToolJobs {
             folder = folder ?? prefs.finder.sharesFolderURL
         }
 
+        // Drop after the tool, like after a conversion. Public `forma://` links never reach Drop.
+        let drop = trusted ? r.drop : nil
+        if drop != nil, !DropServer.isConfigured(prefs.drop) { throw RequestPlanner.PlanError.dropUnavailable }
+        let linkReplacesFiles = drop.map { $0.copyLink ?? prefs.drop.copyLink } ?? false
+
         return makePlan(tool: tool, inputs: inputs, options: options, origin: RequestPlanner.origin(of: r.source),
                         outputFolder: folder, ignored: ignored,
                         reveal: r.reveal ?? (external.contains(r.source) ? prefs.finder.revealWhenDone : prefs.processing.output.revealWhenDone),
-                        copyToClipboard: destination == .clipboard)
+                        copyToClipboard: destination == .clipboard && !linkReplacesFiles, drop: drop)
     }
 
     /// A plan from files already chosen (watched folders, the window).
     static func makePlan(tool: ToolID, inputs: [URL], options: [String: JSONValue], origin: HistoryOrigin, outputFolder: URL? = nil,
-                         ignored: Int = 0, reveal: Bool = false, copyToClipboard: Bool = false) -> ToolJobPlan {
+                         ignored: Int = 0, reveal: Bool = false, copyToClipboard: Bool = false, drop: DropOptions? = nil) -> ToolJobPlan {
         let units: [[URL]] = inputs.isEmpty ? [] : tool.shape == .assemble ? [inputs] : inputs.map { [$0] }
         return ToolJobPlan(tool: tool, units: units, options: options.isEmpty ? nil : options.jsonData, origin: origin,
-                           title: tool.label, ignored: ignored, outputFolder: outputFolder, reveal: reveal, copyToClipboard: copyToClipboard)
+                           title: drop == nil ? tool.label : tool.label + " → Drop", ignored: ignored, outputFolder: outputFolder,
+                           reveal: reveal, copyToClipboard: copyToClipboard, drop: drop)
     }
 
     /// The tool's options as its window left them (`Preferences.tools.<tool id>`), without the per-run fields.
@@ -223,6 +231,7 @@ extension JobCenter {
         job.title = plan.title
         job.ignored = plan.ignored
         job.total = plan.units.count
+        job.dropOptions = plan.drop
         job.state = .running
         guard !plan.units.isEmpty else {
             job.failures.append(JobFailure(url: URL(fileURLWithPath: request.paths.first ?? "/"),
@@ -247,6 +256,8 @@ extension JobCenter {
                             job.outputs += out
                             job.historyIDs += entries
                             job.bytesOut += out.reduce(Int64(0)) { $0 + $1.fileSize }
+                            // Each result goes to Drop as soon as it is written; the next units keep running.
+                            if job.sendsToDrop { for o in out { self.startUpload(o, job: job, entry: entries.first) } }
                         case .failure(let e):
                             job.failures.append(JobFailure(url: keys[i], message: e.localizedDescription))
                         }
@@ -254,6 +265,7 @@ extension JobCenter {
                 }
             }
         } onCancel: { run.stop() }
+        await finishUploads(job)
         if Task.isCancelled { return }
         if plan.copyToClipboard, !job.outputs.isEmpty {
             let pb = NSPasteboard.general
@@ -278,6 +290,7 @@ extension BackgroundJob {
         var s = outputs.count == 1 ? "« \(outputs[0].lastPathComponent) » créé"
             : outputs.isEmpty ? "Aucun fichier créé" : "\(outputs.count) fichiers créés"
         if bytesOut > 0 { s += " · \(bytesOut.formattedBytes)" }
+        if sendsToDrop, !uploads.isEmpty { s += uploads.count == 1 ? " · lien Drop prêt" : " · \(uploads.count) liens Drop" }
         if !failures.isEmpty { s += " · \(failures.count) échec\(failures.count > 1 ? "s" : "")" }
         return s
     }
