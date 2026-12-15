@@ -167,6 +167,10 @@ struct ApplyRecipeIntent: AppIntent {
         guard let r = prefs.recipes.named(recipe) else { throw ToolError("Recette inconnue : \(recipe)") }
         var request = ExternalRequest(source: .shortcut, action: .recipe, paths: try IntentRunner.urls(from: files).map(\.path))
         request.recipe = r.id
+        if r.isChain {   // tool steps (RecipeChains.swift)
+            let made = try await RecipeChains.runCollecting(try RecipeChains.plan(request, recipe: r, prefs: prefs), prefs: prefs)
+            return .result(value: made.map { IntentFile(fileURL: $0, filename: $0.lastPathComponent, type: UTType(filenameExtension: $0.pathExtension)) })
+        }
         let plan = try RequestPlanner.plan(request, prefs: prefs)
         var out: [IntentFile] = []
         let batch = UUID()

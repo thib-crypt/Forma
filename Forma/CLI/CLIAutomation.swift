@@ -23,8 +23,14 @@ extension CLI {
         if mode == .dryRun, let data = try? RequestCodec.encode(r), let text = String(data: data, encoding: .utf8) {
             print(text)
         }
+        if let recipe = RecipeChains.recipe(for: r, prefs: prefs) {
+            let plan: RecipeChainPlan
+            do { plan = try RecipeChains.plan(r, recipe: recipe, prefs: prefs) } catch { fputs("✗ \(error.localizedDescription)\n", stderr); return 1 }
+            if mode == .dryRun { print(""); printChainPlan(plan); return 0 }
+            return runChainHere(plan, prefs: prefs, json: false)
+        }
         guard r.action == .tool else {
-            guard mode == .dryRun else { fputs("--here ne s'applique qu'aux outils (forma request tool …).\n", stderr); return 2 }
+            guard mode == .dryRun else { fputs("--here ne s'applique qu'aux outils et aux recettes à étapes.\n", stderr); return 2 }
             guard [.process, .recipe].contains(r.action) else { return 0 }
             do {
                 let plan = try RequestPlanner.plan(r, prefs: prefs)

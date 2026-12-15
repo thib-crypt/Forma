@@ -218,6 +218,14 @@ final class JobCenter {
                 self.finish(next)
                 return
             }
+            // Recipes made of tool steps (RecipeChains.swift).
+            if let self, let recipe = RecipeChains.recipe(for: request, prefs: prefs) {
+                await self.executeChain(next, recipe: recipe, prefs: prefs, trusted: trusted)
+                next.state = Task.isCancelled ? .cancelled : .finished
+                next.finishedAt = Date()
+                self.finish(next)
+                return
+            }
             let planned = await Task.detached(priority: .userInitiated) {
                 Result { try RequestPlanner.plan(request, prefs: prefs, trusted: trusted) }
             }.value

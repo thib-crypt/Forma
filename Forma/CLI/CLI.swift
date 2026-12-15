@@ -468,6 +468,7 @@ enum CLI {
             return 0
         }
         guard let recipe = prefs.recipes.named(name) else { fputs("Recette inconnue : \(name). Voir `forma run --list`.\n", stderr); return 2 }
+        if recipe.isChain { return runChain(recipe, Array(args.dropFirst()), prefs: prefs) }
         let json = args.contains("--json")
         let paths = args.dropFirst().filter { !$0.hasPrefix("--") }.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath).standardizedFileURL.path }
         guard !paths.isEmpty else { fputs("forma run <recette> <fichiers…> [--json]\n", stderr); return 2 }
@@ -646,7 +647,7 @@ enum CLI {
       Ces commandes acceptent aussi --overwrite, --json et --quiet. Les résultats vont dans l'historique.
 
     RECETTES & INTÉGRATION FINDER
-      forma run <recette> <fichiers…> [--json]   applique une recette (forma run --list)
+      forma run <recette> <fichiers…> [--json] [--dry-run]   applique une recette (forma run --list)
       forma request <convert|compress|upscale|recipe|open|undo|clipboard> [options] <fichiers…>
                                confie le travail à Forma en arrière-plan, comme le menu du Finder
       forma drop <fichiers…> [--expiry 7d] [--direct]   envoie sur Drop et copie le lien (forma drop --help)

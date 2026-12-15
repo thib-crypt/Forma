@@ -16,10 +16,17 @@ struct Recipe: Codable, Equatable, Identifiable, Sendable {
     var showInMenuBar = true
     /// Send every result to Drop and copy the link ("Web" → a ready-to-paste URL).
     var drop: DropOptions?
+    /// Tool steps run one after the other (Shared/RecipeSteps.swift); `drop` then follows the last one. nil or empty:
+    /// the recipe is the single action above (mode, targets, overrides), exactly as in Forma 1.x.
+    var steps: [RecipeStep]?
+
+    /// The recipe chains tool steps (Integration/RecipeChains.swift runs it).
+    var isChain: Bool { !(steps ?? []).isEmpty }
 
     /// Kinds this recipe processes (empty = all).
     var kinds: [MediaKind] {
-        switch mode {
+        if isChain { return RecipeChainRules.kinds(steps ?? []) }
+        return switch mode {
         case .upscale: [.image]
         case .compress: targets.isEmpty ? [] : targets.keys.compactMap(MediaKind.init(rawValue:))
         case .convert: MediaKind.allCases.filter { targets[$0.rawValue] != nil }
@@ -38,6 +45,7 @@ struct Recipe: Codable, Equatable, Identifiable, Sendable {
 
     /// One line describing what the recipe does ("Images → WebP · 1920 px · sans métadonnées").
     var detail: String {
+        if isChain { return ([RecipeChainRules.summary(steps ?? [], drop: drop != nil)] + (destination != .standard ? [destination.label.lowercased()] : [])).joined(separator: " · ") }
         var parts: [String] = []
         switch mode {
         case .convert:
