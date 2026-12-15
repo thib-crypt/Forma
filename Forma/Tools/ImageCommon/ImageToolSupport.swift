@@ -33,6 +33,60 @@ enum PerInputRun {
         ctx.progress(1)
         return written
     }
+
+    /// Same as `each`, with up to `width` inputs at a time (a batch of the CLI; the window passes one file per run).
+    /// Results come back in the order of the inputs.
+    static func eachConcurrently(_ inputs: [URL], _ ctx: ToolContext, width: Int,
+                                 _ body: @escaping @Sendable (URL, @escaping @Sendable (Double) -> Void) async throws -> [URL])
+        async throws -> [URL] {
+        guard inputs.count > 1, width > 1 else { return try await each(inputs, ctx, body) }
+        let shares = ProgressShares(count: inputs.count)
+        var results = [[URL]](repeating: [], count: inputs.count)
+        var firstError: Error?
+        try await withThrowingTaskGroup(of: (Int, Result<[URL], Error>).self) { group in
+            var next = 0, running = 0
+            while next < inputs.count || running > 0 {
+                while running < width, next < inputs.count, !ctx.isCancelled {
+                    let n = next, input = inputs[n]
+                    group.addTask {
+                        do { return (n, .success(try await body(input) { p in ctx.progress(shares.set(n, p)) })) }
+                        catch { return (n, .failure(error)) }
+                    }
+                    next += 1; running += 1
+                }
+                guard let (n, result) = try await group.next() else { break }
+                running -= 1
+                switch result {
+                case .success(let urls): results[n] = urls
+                case .failure(let skip as ToolSkip): ctx.skip(inputs[n], skip.reason)
+                case .failure(let error):
+                    if error is CancellationError || ctx.isCancelled { group.cancelAll(); throw CancellationError() }
+                    ctx.fail(inputs[n], error.localizedDescription)
+                    if firstError == nil { firstError = error }
+                }
+            }
+        }
+        try ctx.checkCancelled()
+        let written = results.flatMap { $0 }
+        if written.isEmpty, let firstError, !ctx.issues.contains(where: \.skipped) { throw firstError }
+        ctx.progress(1)
+        return written
+    }
+}
+
+/// Progress of inputs that run side by side: each one's share, summed.
+private final class ProgressShares: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Double]
+    init(count: Int) { values = Array(repeating: 0, count: count) }
+
+    /// Records the progress of input `n` and returns the overall progress.
+    func set(_ n: Int, _ p: Double) -> Double {
+        lock.withLock {
+            values[n] = min(1, max(0, p))
+            return values.reduce(0, +) / Double(values.count)
+        }
+    }
 }
 
 extension ToolID {

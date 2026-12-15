@@ -136,6 +136,29 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_APP_SANDBOX: NO
         ENABLE_HARDENED_RUNTIME: NO
+    postBuildScripts:
+      # Vectoriser's tracer (vtracer, MIT), built by scripts/build-vtracer.sh into Vendor/bin (not in git).
+      # Copied into Contents/Helpers and signed before Xcode signs the app. Without it the build still works and
+      # the tool says it is unavailable.
+      - name: Embed vtracer helper
+        basedOnDependencyAnalysis: false
+        script: |
+          SRC="$SRCROOT/Vendor/bin/vtracer"
+          DEST="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
+          if [ ! -x "$SRC" ]; then
+            echo "warning: Vendor/bin/vtracer absent : Vectoriser sera indisponible (lancez scripts/build-vtracer.sh)."
+            rm -f "$DEST/vtracer"
+            exit 0
+          fi
+          mkdir -p "$DEST"
+          ditto "$SRC" "$DEST/vtracer"
+          if [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ] && [ "$EXPANDED_CODE_SIGN_IDENTITY" != "-" ]; then
+            RUNTIME=""
+            [ "$ENABLE_HARDENED_RUNTIME" = "YES" ] && RUNTIME="--options runtime"
+            /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" $OTHER_CODE_SIGN_FLAGS $RUNTIME "$DEST/vtracer"
+          else
+            /usr/bin/codesign --force --sign - "$DEST/vtracer"
+          fi
 
   FormaFinder:
     type: app-extension

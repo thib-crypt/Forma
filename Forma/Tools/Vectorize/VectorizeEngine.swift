@@ -8,12 +8,15 @@ struct VectorizeRunner: ToolRunner {
 
     func run(_ inputs: [URL], _ o: VectorizeOptions, _ ctx: ToolContext) async throws -> [URL] {
         guard Vectorizer.isAvailable else { throw ToolError(Vectorizer.unavailableMessage) }
-        return try await PerInputRun.each(inputs, ctx) { input, progress in
+        // vtracer uses one core: a batch traces several images at once.
+        let width = max(1, min(4, ProcessInfo.processInfo.activeProcessorCount / 2))
+        return try await PerInputRun.eachConcurrently(inputs, ctx, width: width) { input, progress in
             let started = Date()
             let style = o.style(for: input)
             let dest = try ctx.destination(base: ToolNaming.vectorized(input), ext: "svg", near: input)
             let temp = ctx.temporary(for: dest)
-            defer { ctx.cleanUp() }
+            // Only this input's temporary file: other images are being traced at the same time.
+            defer { try? FileManager.default.removeItem(at: temp) }
             progress(0.05)
             let size = try await Vectorizer.trace(input, style: style, to: temp)
             try ctx.checkCancelled()
