@@ -115,6 +115,19 @@ final class RowSubtitleActions {
         if item.subtitleJob?.isActive == true { item.subtitleJob = nil }
     }
 
+    /// A transcription is under way or waiting its turn (quitting can ask first, as for the tools).
+    var isBusy: Bool { current != nil || !queue.isEmpty }
+
+    /// Stops every transcription (quitting): nothing is attached.
+    func stopAll() {
+        for q in queue where q.item.subtitleJob?.isActive == true { q.item.subtitleJob = nil }
+        queue.removeAll()
+        if let c = current {
+            c.stop.set()
+            c.task.cancel()
+        }
+    }
+
     /// Waits until the transcription of this row is over (the conversion of the row needs its subtitles).
     func waitUntilDone(_ item: FileItem) async {
         while item.subtitleJob?.isActive == true, !Task.isCancelled {
