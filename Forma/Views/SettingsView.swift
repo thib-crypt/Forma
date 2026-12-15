@@ -15,7 +15,7 @@ struct SettingsPage {
         .init(tab: .video, label: "Vidéo", symbol: "film", content: AnyView(VideoSettingsView())),
         .init(tab: .audio, label: "Audio", symbol: "waveform", content: AnyView(AudioSettingsView())),
         .init(tab: .output, label: "Sortie", symbol: "folder", content: AnyView(OutputSettingsView())),
-        .init(tab: .automation, label: "Automatisation", symbol: "bolt.horizontal", content: AnyView(AutomationSettings())),
+        .init(tab: .automation, label: "Automatisation", symbol: "bolt.horizontal", content: AnyView(WatchedFoldersSettings())),
         .init(tab: .clipboard, label: "Presse-papiers", symbol: "doc.on.clipboard", content: AnyView(ClipboardSettingsView())),
         .init(tab: .finder, label: "Finder", symbol: "contextualmenu.and.cursorarrow", content: AnyView(FinderSettingsView())),
         .init(tab: .drop, label: "Drop", symbol: "arrow.up.circle", content: AnyView(DropSettingsView())),

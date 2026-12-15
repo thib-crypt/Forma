@@ -403,6 +403,8 @@ struct WatchedFolder: Codable, Equatable, Identifiable, Sendable {
     var outputSubfolder = "Forma"
     var lastRun: Date? = nil
     var processedCount = 0
+    /// Forma 2.0: tool action, presets, naming, filters… (Shared/WatchRules.swift). nil in folders saved before.
+    var options: WatchedFolderOptions? = nil
 }
 
 struct ScheduledJob: Codable, Equatable, Identifiable, Sendable {
@@ -675,8 +677,15 @@ final class PreferencesStore {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
+    /// Tests: `FORMA_PREFERENCES_JSON=<file>` makes the process read and write its preferences in that JSON file,
+    /// never in the user's own (CFFIXED_USER_HOME does not redirect CFPreferences).
+    nonisolated static var testFile: String? { ProcessInfo.processInfo.environment["FORMA_PREFERENCES_JSON"] }
+
     /// Read-only access for non-main contexts (CLI, intents).
     nonisolated static func loadSnapshot() -> Preferences {
+        if let path = testFile {
+            return FileManager.default.contents(atPath: path).flatMap(decode) ?? Preferences()
+        }
         // CFPreferences with an explicit domain works even when launched through the CLI symlink.
         if let data = CFPreferencesCopyAppValue("forma.preferences.v1" as CFString, "com.thibault.forma" as CFString) as? Data,
            let p = decode(data) { return p }
