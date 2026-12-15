@@ -13,7 +13,7 @@ enum Pipeline {
 
     static func run(input: URL, mode: ProcessMode, snapshot: ProcessingSnapshot, index: Int,
                     targetOverride: FormatDescriptor? = nil, outputFolder: URL? = nil,
-                    origin: HistoryOrigin = .app, batch: UUID? = nil,
+                    origin: HistoryOrigin = .app, batch: UUID? = nil, subtitle: SubtitleAttachment? = nil,
                     progress: @escaping @Sendable (Double) -> Void) async throws -> PipelineResult {
         let fm = FileManager.default
         let started = Date()
@@ -64,8 +64,9 @@ enum Pipeline {
             if kind == .video, format.kind == .image, case .animated = format.writer {} else if kind == .video && format.kind == .image {
                 throw ToolError("Choisissez un format vidéo, audio ou animé (GIF, WebP, APNG).")
             }
-            let job = MediaEngine.Job(input: input, inputKind: kind, format: format, video: snapshot.video, audio: snapshot.audio,
+            var job = MediaEngine.Job(input: input, inputKind: kind, format: format, video: snapshot.video, audio: snapshot.audio,
                                       image: snapshot.resolvedImage, mode: mode, compress: compress, near: near)
+            if kind == .video { job.subtitle = subtitle }   // subtitles attached to the row (Convertir)
             produced = [ProducedFile(url: try await MediaEngine.process(job, progress: progress))]
         }
         try Task.checkCancellation()

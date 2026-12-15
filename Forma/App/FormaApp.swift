@@ -154,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         OutputResolver.removeTempDirectories()
+        SubtitleCache.purge(folder: SubtitleCache.folder)   // transcripts of « Transcrire et incruster »
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -288,6 +289,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for name in (try? fm.contentsOfDirectory(atPath: tmp.path)) ?? [] where name.hasPrefix("Forma-Intents-") {
                 try? fm.removeItem(at: tmp.appendingPathComponent(name))
             }
+            // Transcripts left by a crash: the lists start empty, no row needs them.
+            SubtitleCache.purge(folder: SubtitleCache.folder)
         }
     }
 }
