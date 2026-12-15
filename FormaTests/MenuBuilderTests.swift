@@ -210,3 +210,35 @@ struct CodecTests {
         if let ext { #expect(GroupContainer.hostAppURL(of: ext)?.path == "/Applications/Forma.app") }
     }
 }
+
+@Suite("Menu Finder · outils")
+struct MenuBuilderToolTests {
+    private func titles(_ names: String...) -> [String] {
+        let urls = names.map { URL(fileURLWithPath: "/tmp/" + $0) }
+        return MenuBuilder.build(MenuBuilder.summarize(urls), config: MenuConfig(), place: .items).flatMap { $0.entries.map { $0.path.joined(separator: " › ") } }
+    }
+
+    @Test func pdfsGetCombineAndSplit() {
+        let t = titles("a.pdf", "b.pdf")
+        #expect(t.contains("Forma › Combiner des PDF"))
+        #expect(t.contains("Forma › Diviser un PDF"))
+        let one = titles("a.pdf")
+        #expect(!one.contains("Forma › Combiner des PDF"))
+        #expect(one.contains("Forma › Diviser un PDF"))
+        #expect(!titles("a.pdf", "b.eps").contains("Forma › Combiner des PDF"))
+    }
+
+    @Test func imagesGetImagesToPDF() {
+        #expect(titles("a.jpg", "b.png").contains("Forma › Images en PDF"))
+        #expect(!titles("a.mp4").contains { $0.contains("PDF") && !$0.contains("Convertir") })
+    }
+
+    @Test func toolEntriesBecomeToolRequests() {
+        let urls = [URL(fileURLWithPath: "/tmp/a.pdf"), URL(fileURLWithPath: "/tmp/b.pdf")]
+        let nodes = MenuBuilder.build(MenuBuilder.summarize(urls), config: MenuConfig(), place: .items)
+        let entry = nodes.flatMap(\.entries).first { $0.entry.tool == .combinePDFs }?.entry
+        #expect(entry?.action == .tool)
+        let r = MenuBuilder.request(for: entry!, paths: urls.map(\.path), source: .finder)
+        #expect(r.action == .tool && r.tool == .combinePDFs && r.paths.count == 2)
+    }
+}

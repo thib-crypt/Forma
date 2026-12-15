@@ -14,6 +14,8 @@ struct MenuEntry: Hashable, Sendable {
     var drop: DropOptions?
     /// Acts on the folder the menu was opened in (window background), not on the selection.
     var usesContainer = false
+    /// `.tool` entries: the sidebar tool to run (MenuBuilder+Tools.swift).
+    var tool: ToolID?
 }
 
 indirect enum MenuNode: Sendable {
@@ -154,6 +156,7 @@ enum MenuBuilder {
             process.append(.item(title: "Agrandir ×2 (IA)", symbol: ProcessMode.upscale.symbol, entry: MenuEntry(action: .process, mode: .upscale)))
         }
         sections.append(process)
+        sections.append(toolNodes(kind, sel))
         sections.append(dropNodes(sel, config: config, compress: canCompress(kind, sel) ? "Compresser" : nil))
         sections.append(recipeNodes(config, accepting: [kind]))
         sections.append(tail(config))
@@ -369,6 +372,7 @@ enum MenuBuilder {
         r.batch = entry.batch
         r.recursive = entry.recursive
         r.drop = entry.drop
+        r.tool = entry.tool
         if let p = entry.preset { r.overrides = RequestOverrides(preset: p) }
         return r
     }
