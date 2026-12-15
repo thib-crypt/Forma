@@ -218,6 +218,14 @@ final class JobCenter {
                 self.finish(next)
                 return
             }
+            // Recipes made of tool steps (RecipeChains.swift).
+            if let self, let recipe = RecipeChains.recipe(for: request, prefs: prefs) {
+                await self.executeChain(next, recipe: recipe, prefs: prefs, trusted: trusted)
+                next.state = Task.isCancelled ? .cancelled : .finished
+                next.finishedAt = Date()
+                self.finish(next)
+                return
+            }
             let planned = await Task.detached(priority: .userInitiated) {
                 Result { try RequestPlanner.plan(request, prefs: prefs, trusted: trusted) }
             }.value
@@ -318,7 +326,8 @@ final class JobCenter {
 
     // MARK: Drop
 
-    private func startUpload(_ url: URL, job: BackgroundJob, entry: UUID?) {
+    /// Also used by the tool and recipe-chain jobs (ToolJobs.swift, RecipeChains.swift).
+    func startUpload(_ url: URL, job: BackgroundJob, entry: UUID?) {
         guard let options = job.dropOptions, !Task.isCancelled else { return }
         let prefs = PreferencesStore.shared.prefs.drop
         let origin = RequestPlanner.origin(of: job.request.source)
@@ -348,7 +357,7 @@ final class JobCenter {
     }
 
     /// Waits for the uploads, then copies the link(s) and opens them if asked.
-    private func finishUploads(_ job: BackgroundJob) async {
+    func finishUploads(_ job: BackgroundJob) async {
         for t in job.uploadTasks { await t.value }
         job.uploadTasks.removeAll()
         guard let options = job.dropOptions, !Task.isCancelled else { return }
