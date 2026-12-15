@@ -19,13 +19,15 @@ struct ToolIDTests {
     }
 
     @Test func availableToolsComeFromTheRegistry() {
-        #expect(ToolID.available == [.convert, .compress, .upscale, .combinePDFs, .splitPDF, .organizePages, .imagesToPDF])
-        #expect(ToolID.available.map(\.shortcutDigit) == [1, 2, 3, 4, 5, 6, 7])
+        #expect(ToolID.available == [.convert, .compress, .upscale, .combineVideos, .slideshow, .mergeAudio, .splitChapters,
+                                     .combinePDFs, .splitPDF, .organizePages, .imagesToPDF])
+        #expect(ToolID.available.map(\.shortcutDigit) == [1, 2, 3, 4, 5, 6, 7, 8, 9, nil, nil])
         #expect(ToolID.crop.shortcutDigit == nil)
         // Availability is exactly "has an engine": the pipeline for the three modes, a runner for the PDF tools.
         for tool in ToolID.allCases { #expect(tool.isAvailable == (tool.engine != nil)) }
         for mode in ProcessMode.allCases { #expect(ToolID(mode).engine == .pipeline(mode)) }
         #expect(ToolSection.pdf.tools.allSatisfy { $0.engine == .runner })
+        #expect([ToolID.combineVideos, .slideshow, .mergeAudio, .splitChapters].allSatisfy { $0.engine == .runner })
         #expect(ToolID.transcribe.engine == nil)
     }
 
@@ -64,5 +66,10 @@ struct ToolIDTests {
         #expect(!ToolID.organizePages.takes(photo))
         #expect(ToolID.imagesToPDF.takes(photo))
         #expect(!ToolID.imagesToPDF.takes(pdf))
+        let clip = URL(fileURLWithPath: "/tmp/forma-tests/clip.mov")
+        let book = URL(fileURLWithPath: "/tmp/forma-tests/livre.m4b")
+        #expect(ToolID.combineVideos.takes(clip) && !ToolID.combineVideos.takes(song))
+        #expect(ToolID.slideshow.takes(clip) && ToolID.slideshow.takes(photo) && !ToolID.slideshow.takes(song))
+        #expect(ToolID.mergeAudio.takes(song) && ToolID.splitChapters.takes(book) && !ToolID.splitChapters.takes(clip))
     }
 }

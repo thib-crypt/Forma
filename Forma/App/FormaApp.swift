@@ -123,6 +123,9 @@ enum AddPanel {
             panel.canChooseDirectories = false
             panel.message = "Choisissez le PDF dont organiser les pages"
         case .imagesToPDF: panel.allowedContentTypes = [.image]
+        case .combineVideos: panel.allowedContentTypes = [.movie]
+        case .mergeAudio, .splitChapters: panel.allowedContentTypes = [.audio]
+        case .slideshow: panel.allowedContentTypes = [.image, .movie]
         default: break
         }
         panel.prompt = "Ajouter"

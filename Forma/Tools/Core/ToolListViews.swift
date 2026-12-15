@@ -14,6 +14,8 @@ struct ToolStorePage: View {
                      onDrop: { model.drop($0, on: store.tool) > 0 || model.suggestion != nil }) {
             switch store.tool {
             case .organizePages: OrganizePagesList(store: store)
+            case .splitChapters: SplitChaptersList(store: store)
+            case .slideshow: SlideshowList(store: store)
             default: ToolFileList(store: store)
             }
         } bar: {
@@ -22,6 +24,9 @@ struct ToolStorePage: View {
             case .splitPDF: SplitPDFBar(store: store)
             case .organizePages: OrganizePagesBar(store: store)
             case .imagesToPDF: ImagesToPDFBar(store: store)
+            case .combineVideos, .mergeAudio: MediaConcatBar(store: store)
+            case .splitChapters: SplitChaptersBar(store: store)
+            case .slideshow: SlideshowBar(store: store)
             default: EmptyView()
             }
         }
@@ -108,6 +113,7 @@ struct ToolFileRow: View {
 
     private var detail: String {
         var parts: [String] = []
+        if let m = item.media { parts += MediaTools.detail(m, tool: store.tool) }
         if let n = item.pageCount { parts.append("\(n) page\(n > 1 ? "s" : "")") }
         if let s = item.pixelSize {
             parts.append("\(Int(s.width)) × \(Int(s.height)) px")
