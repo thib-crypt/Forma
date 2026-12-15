@@ -75,6 +75,7 @@ extension CLI {
         var fromStdin = false
         var name: String?
         var json = false, quiet = false, copy = true, open = false
+        var io = CLIFileOptions()
         var it = args.makeIterator()
         while let a = it.next() {
             switch a {
@@ -87,7 +88,15 @@ extension CLI {
             case "--open": open = true
             case "--quiet", "-q": quiet = true
             case "--json": json = true; quiet = true
+            case "--ndjson": io.ndjson = true
+            case "--text": io.text = true
             case "-": fromStdin = true
+            case "-i", "--input":
+                // `-i <chemin>`, or `-i -`: one path per line on stdin (a bare `-` sends stdin itself as a file).
+                guard let v = it.next() else { fputs("\(a) attend un chemin, ou - pour lire les chemins sur l'entrée standard.\n", stderr); return 2 }
+                io.addPath(v)
+                files += io.paths.map { URL(fileURLWithPath: $0) }
+                io.paths = []
             default:
                 if a.hasPrefix("-") { fputs("Option inconnue : \(a)\n\(dropUsage)", stderr); return 2 }
                 files.append(URL(fileURLWithPath: (a as NSString).expandingTildeInPath))
@@ -104,10 +113,18 @@ extension CLI {
         }
         guard !files.isEmpty else { fputs(dropUsage, stderr); return 2 }
         guard (try? DropServer.current(prefs)) != nil else { fputs("✗ \(DropError.notConfigured.localizedDescription)\n", stderr); return 1 }
+        io.json = json
+        io.quiet = quiet && !json
+        let reporter = CLIReporter(command: "drop", options: io)
+        if reporter.isNDJSON { quiet = true }
+        reporter.start(inputs: files.count)
         let missing = files.filter { !FileManager.default.fileExists(atPath: $0.path) }
-        for m in missing { fputs("✗ \(m.lastPathComponent) : fichier introuvable\n", stderr) }
+        for m in missing {
+            reporter.failed(m, message: "Introuvable : \(m.path)", code: .inputMissing)
+            if reporter.isText { fputs("✗ \(m.lastPathComponent) : fichier introuvable\n", stderr) }
+        }
         files.removeAll { missing.contains($0) }
-        guard !files.isEmpty else { return 1 }
+        guard !files.isEmpty else { return reporter.finish() }
 
         let batch = UUID(), settings = prefs, opts = options, targets = files, show = !quiet
         let results: [(URL, Result<DropUpload, Error>)] = wait {
@@ -120,7 +137,7 @@ extension CLI {
                         let meter = ProgressLine(label: u.lastPathComponent, enabled: show && isatty(2) != 0)
                         do {
                             let upload = try await DropUploader.upload(u, name: targets.count == 1 ? name : nil, options: opts, prefs: settings,
-                                                                       origin: .cli, batch: batch) { meter.update($0) }
+                                                                       origin: .cli, batch: batch) { f in meter.update(f); reporter.progress(u, f) }
                             meter.finish()
                             return (i, u, .success(upload))
                         } catch {
@@ -136,13 +153,14 @@ extension CLI {
         }
 
         var links: [String] = []
-        var failures: Int32 = 0
         var report: [[String: Any]] = []
         for (u, r) in results {
             switch r {
             case .success(let up):
                 links.append(up.url)
-                if json {
+                reporter.done(u, outputs: [], extra: ["url": .string(up.url), "key": .string(up.key), "size": .int(Int(up.size))])
+                if reporter.isNDJSON {
+                } else if json {
                     report.append(["input": u.path, "status": "uploaded", "key": up.key, "url": up.url, "size": up.size, "expiresAt": iso(up.expiresAt)])
                 } else if quiet {
                     print(up.url)
@@ -150,9 +168,9 @@ extension CLI {
                     print("✓ \(u.lastPathComponent) · \(up.size.formattedBytes) → \(up.url)\(up.expiresAt.map { " (expire \($0.formatted(.relative(presentation: .named))))" } ?? "")")
                 }
             case .failure(let e):
-                failures += 1
+                reporter.failed(u, e)
                 if json { report.append(["input": u.path, "status": "error", "error": e.localizedDescription]) }
-                else { fputs("✗ \(u.lastPathComponent) : \(e.localizedDescription)\n", stderr) }
+                else if reporter.isText { fputs("✗ \(u.lastPathComponent) : \(e.localizedDescription)\n", stderr) }
             }
         }
         if json { printJSON(report) }
@@ -161,7 +179,7 @@ extension CLI {
             if !quiet { print(links.count == 1 ? "Lien copié dans le presse-papiers." : "\(links.count) liens copiés dans le presse-papiers.") }
         }
         if open, links.count == 1, let u = URL(string: links[0]) { NSWorkspace.shared.open(u) }
-        return failures == 0 ? 0 : 1
+        return reporter.finish()
     }
 
     // MARK: Account

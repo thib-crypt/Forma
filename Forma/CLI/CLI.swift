@@ -17,7 +17,9 @@ enum CLI {
 
     static func run(_ args: [String]) -> Int32 {
         let cmd = args[1]
-        var rest = Array(args.dropFirst(2))
+        let rest = Array(args.dropFirst(2))
+        // `--help` anywhere after a command shows its help and runs nothing (`forma undo --help` must not undo).
+        if CLIHelp.wantsHelp(cmd, rest) { print(helpText(cmd, rest)); return 0 }
         switch cmd {
         case "help", "--help", "-h": print(usage); return 0
         case "version": return version(rest)
@@ -57,157 +59,7 @@ enum CLI {
         default: break
         }
 
-        let mode: ProcessMode = cmd == "convert" ? .convert : cmd == "upscale" ? .upscale : .compress
-        var snap = PreferencesStore.loadSnapshot().processing
-        if mode == .upscale { snap.upscaleFactor = PreferencesStore.loadSnapshot().tools.upscaleFactor }
-        var target: FormatDescriptor?
-        var outDir: URL?
-        var files: [URL] = []
-        var quiet = false
-        var json = false
-        var origin: HistoryOrigin = .cli
-        var dropOptions: DropOptions?
-        var dropPrefs = PreferencesStore.loadSnapshot().drop
-        func value() -> String? { rest.isEmpty ? nil : rest.removeFirst() }
-        while !rest.isEmpty {
-            let a = rest.removeFirst()
-            switch a {
-            case "--to", "-t":
-                guard let v = value(), let f = FormatCatalog.resolve(v) else { fputs("Format inconnu. Voir `forma formats`.\n", stderr); return 2 }
-                target = f
-            case "--factor", "--scale":
-                guard let v = value()?.replacingOccurrences(of: "x", with: "").replacingOccurrences(of: "×", with: ""),
-                      let n = Int(v), n == 2 || n == 4 else { fputs("--factor attend 2 ou 4.\n", stderr); return 2 }
-                snap.upscaleFactor = n
-            case "--quality", "-q":
-                guard let v = value().flatMap(Int.init) else { return 2 }
-                snap.image.preset = .custom; snap.image.customQuality = v
-                snap.video.preset = .custom; snap.video.quality = v
-                if mode == .convert { snap.compressWhileConverting = true }
-            case "--preset", "-p":
-                guard let v = value(), let p = CompressionPreset(rawValue: v.replacingOccurrences(of: "-", with: "_")) else {
-                    fputs("Préréglages : \(CompressionPreset.allCases.map(\.rawValue).joined(separator: ", "))\n", stderr); return 2
-                }
-                snap.image.preset = p
-            case "--target-size":
-                guard let v = value() else { return 2 }
-                let lower = v.lowercased()
-                let n = Double(lower.trimmingCharacters(in: CharacterSet.letters)) ?? 0
-                snap.image.targetFileSizeKB = Int(lower.hasSuffix("mb") ? n * 1024 : n)
-            case "--resize", "-r":
-                guard let v = value() else { return 2 }
-                if v.hasSuffix("%"), let p = Int(v.dropLast()) { snap.image.resizeMode = .percent; snap.image.percent = p }
-                else {
-                    let parts = v.lowercased().split(separator: "x").compactMap { Int($0) }
-                    if parts.count == 2 { snap.image.resizeMode = .fit; snap.image.width = parts[0]; snap.image.height = parts[1] }
-                    else if parts.count == 1 { snap.image.resizeMode = .width; snap.image.width = parts[0] }
-                }
-            case "--strip": snap.image.metadata = .stripAll
-            case "--keep-metadata": snap.image.metadata = .keepAll
-            case "--replace": snap.output.replaceOriginals = true
-            case "--overwrite": snap.output.conflict = .overwrite
-            case "--codec":
-                if let v = value(), let c = VideoCodec(rawValue: v.lowercased()) { snap.video.codec = c; snap.video.preset = .custom }
-            case "--resolution":
-                if let v = value(), let r = VideoResolution(rawValue: "p" + v.lowercased().replacingOccurrences(of: "p", with: "")) { snap.video.resolution = r }
-            case "--no-hw": snap.video.hardwareAcceleration = false
-            case "--out", "-o":
-                guard let v = value() else { return 2 }
-                outDir = URL(fileURLWithPath: (v as NSString).expandingTildeInPath)
-            case "--quiet": quiet = true
-            case "--json": json = true; quiet = true
-            case "--drop": dropOptions = dropOptions ?? DropOptions()
-            case "--expiry":
-                guard let v = value(), let e = DropExpiry.parse(v) else { fputs("Durée inconnue : 1h, 1d, 7d, 30d, never.\n", stderr); return 2 }
-                dropOptions = dropOptions ?? DropOptions()
-                dropOptions?.expiry = e
-            case "--direct": dropPrefs.linkStyle = .direct
-            case "--origin":
-                guard let v = value(), let o = HistoryOrigin(rawValue: v) else { return 2 }
-                origin = o
-            default:
-                if a.hasPrefix("-") { fputs("Option inconnue : \(a)\n\(usage)\n", stderr); return 2 }
-                files.append(URL(fileURLWithPath: (a as NSString).expandingTildeInPath))
-            }
-        }
-        if mode == .convert && target == nil { fputs("Précisez --to <format>.\n", stderr); return 2 }
-        if dropOptions != nil, !DropServer.isConfigured(dropPrefs) { fputs("✗ \(DropError.notConfigured.localizedDescription)\n", stderr); return 1 }
-        var inputs = Pipeline.expand(files)
-        if mode == .upscale {
-            inputs = inputs.filter { FileDetection.classify($0).mediaKind == .image }
-            if !Upscaler.isSupported { fputs("Super-résolution IA indisponible : agrandissement Lanczos.\n", stderr) }
-            else if Upscaler.modelState != .ready && !quiet { print("Téléchargement du modèle IA d'Apple (une seule fois)…") }
-        }
-        guard !inputs.isEmpty else {
-            if json { print("[]") }
-            fputs("Aucun fichier compatible.\n", stderr); return 1
-        }
-
-        let sem = DispatchSemaphore(value: 0)
-        nonisolated(unsafe) var failures: Int32 = 0
-        let snapshot = snap, tgt = target, out = outDir, batch = UUID(), org = origin, asJSON = json
-        let dropOpts = dropOptions, dropSettings = dropPrefs
-        nonisolated(unsafe) var report: [[String: Any]] = []
-        nonisolated(unsafe) var links: [String] = []
-        Task.detached {
-            let width = mode == .upscale ? 2 : SystemInfo.imageParallelism(requested: 0)
-            await withTaskGroup(of: (URL, Result<PipelineResult, Error>, TimeInterval, [DropUpload], Int).self) { group in
-                var iterator = inputs.enumerated().makeIterator()
-                func add() {
-                    guard let (i, u) = iterator.next() else { return }
-                    group.addTask {
-                        let t = Date()
-                        do {
-                            let res = try await Pipeline.run(input: u, mode: mode, snapshot: snapshot, index: i + 1, targetOverride: tgt, outputFolder: out, origin: org, batch: batch) { _ in }
-                            // Results go to Drop as soon as they are written; the next file converts meanwhile.
-                            var sent: [DropUpload] = []
-                            var failed = 0
-                            if let dropOpts {
-                                for o in res.outputs {
-                                    do { sent.append(try await DropUploader.upload(o, options: dropOpts, prefs: dropSettings, origin: org, batch: batch, entry: res.historyID)) }
-                                    catch { failed += 1; fputs("✗ \(o.lastPathComponent) : \(error.localizedDescription)\n", stderr) }
-                                }
-                            }
-                            return (u, .success(res), Date().timeIntervalSince(t), sent, failed)
-                        } catch { return (u, .failure(error), Date().timeIntervalSince(t), [], 0) }
-                    }
-                }
-                for _ in 0..<width { add() }
-                while let (u, r, t, sent, uploadFailures) = await group.next() {
-                    links += sent.map(\.url)
-                    failures += Int32(uploadFailures)
-                    if asJSON {
-                        var item = resultJSON(u, r, t, mode: mode)
-                        if !sent.isEmpty { item["drop"] = sent.map { ["url": $0.url, "key": $0.key] } }
-                        report.append(item)
-                    }
-                    switch r {
-                    case .success(let res):
-                        if !quiet {
-                            let before = u.fileSize
-                            if res.outputs.isEmpty { print("• \(u.lastPathComponent): \(res.note ?? "inchangé")") }
-                            else {
-                                let pct = before > 0 && res.outputSize > 0 && mode != .upscale ? Int((1 - Double(res.outputSize) / Double(max(1, before))) * 100) : 0
-                                print("✓ \(u.lastPathComponent) → \(res.outputs.map(\.lastPathComponent).joined(separator: ", ")) · \(res.outputSize.formattedBytes)\(pct > 0 ? " (−\(pct) %)" : "") · \(String(format: "%.2f s", t))")
-                                for s in sent { print("  ↑ \(s.url)") }
-                            }
-                        } else if !asJSON { sent.forEach { print($0.url) } }
-                    case .failure(let e):
-                        failures += 1
-                        if !asJSON { fputs("✗ \(u.lastPathComponent): \(e.localizedDescription)\n", stderr) }
-                    }
-                    add()
-                }
-            }
-            sem.signal()
-        }
-        sem.wait()
-        if json { printJSON(report) }
-        if !links.isEmpty, dropOptions?.copyLink ?? dropPrefs.copyLink {
-            MainActor.assumeIsolated { DropUploader.copy(links) }
-            if !quiet { print(links.count == 1 ? "Lien Drop copié dans le presse-papiers." : "\(links.count) liens Drop copiés dans le presse-papiers.") }
-        }
-        return failures == 0 ? 0 : 1
+        return pipeline(cmd, rest)
     }
 
     static func printJSON(_ obj: Any) {
@@ -237,25 +89,33 @@ enum CLI {
     /// `forma optimize <images…> [--app <bundle id>] [--force] [-o <dossier>] [--json]`
     /// Applies the clipboard optimizer rules to files (used by Copia's "Coller optimisé").
     static func optimize(_ args: [String]) -> Int32 {
-        var files: [URL] = [], app: String?, force = false, json = false, outDir: URL?
-        var it = args.makeIterator()
-        while let a = it.next() {
+        var app: String?, force = false
+        var io = CLIFileOptions()
+        var rest = args
+        while !rest.isEmpty {
+            let a = rest.removeFirst()
+            switch io.parse(a, &rest) {
+            case .consumed: continue
+            case .error(let m): return usageFailure(m)
+            case .notMine: break
+            }
             switch a {
-            case "--app": app = it.next()
+            case "--app": app = rest.isEmpty ? nil : rest.removeFirst()
             case "--force": force = true
-            case "--json": json = true
-            case "-o", "--out": outDir = it.next().map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             default:
-                if a.hasPrefix("-") { fputs("Option inconnue : \(a)\n", stderr); return 2 }
-                files.append(URL(fileURLWithPath: (a as NSString).expandingTildeInPath))
+                if a.hasPrefix("-") && a != "-" { fputs("Option inconnue : \(a)\n", stderr); return 2 }
+                io.addPath(a)
             }
         }
+        let files = io.paths.map { URL(fileURLWithPath: $0) }
         guard !files.isEmpty else { fputs("forma optimize <images…> [--app <bundle id>] [--force] [-o dossier] [--json]\n", stderr); return 2 }
         let settings = PreferencesStore.loadSnapshot().clipboard
+        let reporter = CLIReporter(command: "optimize", options: io)
+        let json = reporter.mode != .text, quiet = io.quiet
+        reporter.start(inputs: files.count)
         let sem = DispatchSemaphore(value: 0)
         nonisolated(unsafe) var report: [[String: Any]] = []
-        nonisolated(unsafe) var failures: Int32 = 0
-        let list = files, src = app, f = force, out = outDir
+        let list = files, src = app, f = force, out = io.output
         Task.detached {
             for u in list {
                 var d: [String: Any] = ["input": u.path]
@@ -271,14 +131,16 @@ enum CLI {
                     if let out = o.output { d["output"] = out.path }
                     if let fmt = o.format { d["format"] = fmt.name; d["ext"] = fmt.ext }
                     if o.status == .optimized { d["savingsPercent"] = o.savingsPercent }
-                    if !json {
+                    if let output = o.output { reporter.done(u, outputs: [output], extra: ["rule": .string(o.rule)]) }
+                    else { reporter.skipped(u, o.reason ?? "inchangée") }
+                    if !json && !quiet {
                         switch o.status {
                         case .optimized: print("✓ \(u.lastPathComponent) → \(o.output?.lastPathComponent ?? "") · \(o.after.formattedBytes) (−\(o.savingsPercent) %) · règle « \(o.rule) »")
                         default: print("• \(u.lastPathComponent): \(o.reason ?? "inchangée") · règle « \(o.rule) »")
                         }
                     }
                 } catch {
-                    failures += 1
+                    reporter.failed(u, error)
                     d["status"] = "error"; d["error"] = error.localizedDescription
                     if !json { fputs("✗ \(u.lastPathComponent): \(error.localizedDescription)\n", stderr) }
                 }
@@ -287,8 +149,8 @@ enum CLI {
             sem.signal()
         }
         sem.wait()
-        if json { printJSON(report) }
-        return failures == 0 ? 0 : 1
+        if reporter.isJSON { printJSON(report) }
+        return reporter.finish()
     }
 
     // MARK: History
@@ -337,6 +199,10 @@ enum CLI {
 
     /// `forma undo [--last | <id…>]` — the last batch by default.
     static func undo(_ args: [String]) -> Int32 {
+        // An option this command does not know stops it: undo moves files to the Trash, it must not guess.
+        if let unknown = args.first(where: { $0.hasPrefix("-") && $0 != "--last" }) {
+            return usageFailure("Option inconnue : \(unknown)", "forma undo [--last | <id…>]")
+        }
         let all = HistoryStore.shared.fetch(limit: 100_000)
         var targets: [HistoryEntry]
         let ids = args.filter { !$0.hasPrefix("-") }
@@ -345,7 +211,7 @@ enum CLI {
             targets = first.batch.map { b in all.filter { $0.batch == b && !$0.isUndone } } ?? [first]
         } else {
             targets = all.filter { e in ids.contains { e.id.uuidString.lowercased().hasPrefix($0.lowercased()) } }
-            guard !targets.isEmpty else { fputs("Aucune entrée ne correspond.\n", stderr); return 1 }
+            guard !targets.isEmpty else { fputs("Aucune entrée ne correspond.\n", stderr); return CLIExitCode.inputMissing.rawValue }
         }
         var failures: Int32 = 0
         var done: [UUID] = []
@@ -368,7 +234,7 @@ enum CLI {
             print("🗑  \(remote.count - failed.count) lien\(remote.count - failed.count > 1 ? "s" : "") Drop supprimé\(remote.count - failed.count > 1 ? "s" : "")")
             for k in failed { fputs("✗ \(k) n'a pas pu être supprimé de Drop\n", stderr); failures += 1 }
         }
-        return failures == 0 ? 0 : 1
+        return CLIExitCode.batch(succeeded: done.count, failed: Int(failures)).rawValue
     }
 
     // MARK: Background requests (same path as the Finder menu)
@@ -393,6 +259,8 @@ enum CLI {
             guard let t = it.next().flatMap(ToolID.resolve) else { fputs("Outil inconnu. Exemples : combine-pdfs, images-to-pdf, split-pdf.\n", stderr); return 2 }
             r.action = .tool; r.tool = t
         case let v where toolCommands[v] != nil: r.action = .tool; r.tool = toolCommands[v]
+        case let v where ToolID.allCases.contains(where: { $0.engine == .runner && $0.cliCommand == v }):
+            r.action = .tool; r.tool = ToolID.allCases.first { $0.engine == .runner && $0.cliCommand == v }
         default: fputs(requestUsage, stderr); return 2
         }
         var local: RequestLocalMode?
@@ -429,6 +297,12 @@ enum CLI {
                 r.toolOptions = (r.toolOptions ?? [:]).merging(given) { _, new in new }
             case "--dry-run": local = .dryRun
             case "--here": local = .here
+            case "-i", "--input", "-":
+                // `-i <chemin>`, or `-i -` / `-`: one path per line on stdin.
+                var io = CLIFileOptions()
+                guard let v = a == "-" ? "-" : it.next() else { fputs("\(a) attend un chemin, ou - pour l'entrée standard.\n", stderr); return 2 }
+                io.addPath(v)
+                r.paths += io.paths.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
             default:
                 if a.hasPrefix("-") { fputs("Option inconnue : \(a)\n", stderr); return 2 }
                 r.paths.append(URL(fileURLWithPath: (a as NSString).expandingTildeInPath).standardizedFileURL.path)
@@ -443,7 +317,7 @@ enum CLI {
             try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
             try RequestCodec.encode(r).write(to: url, options: .atomic)
         } catch {
-            fputs("✗ \(error.localizedDescription)\n", stderr); return 1
+            fputs("✗ \(error.localizedDescription)\n", stderr); return CLIExitCode.ioFailure.rawValue
         }
         // Wait for Launch Services to deliver the URL before this process exits.
         let sem = DispatchSemaphore(value: 0)
@@ -455,7 +329,8 @@ enum CLI {
         nonisolated(unsafe) var failure: Error?
         NSWorkspace.shared.open([GroupContainer.jobURL(r.id)], withApplicationAt: app, configuration: config) { _, e in failure = e; sem.signal() }
         _ = sem.wait(timeout: .now() + 15)
-        if let failure { fputs("✗ \(failure.localizedDescription)\n", stderr); return 1 }
+        // Forma could not be opened to take the request: it stays in the inbox for its next launch.
+        if let failure { fputs("✗ \(failure.localizedDescription)\n", stderr); return CLIExitCode.serverUnreachable.rawValue }
         print("→ demande \(r.id.uuidString.prefix(8)) envoyée à Forma (\(app.path))")
         return 0
     }
@@ -480,21 +355,48 @@ enum CLI {
             return 0
         }
         guard let recipe = prefs.recipes.named(name) else { fputs("Recette inconnue : \(name). Voir `forma run --list`.\n", stderr); return 2 }
-        if recipe.isChain { return runChain(recipe, Array(args.dropFirst()), prefs: prefs) }
-        let json = args.contains("--json")
-        let paths = args.dropFirst().filter { !$0.hasPrefix("--") }.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath).standardizedFileURL.path }
-        guard !paths.isEmpty else { fputs("forma run <recette> <fichiers…> [--json]\n", stderr); return 2 }
+        var io = CLIFileOptions()
+        var dryRun = false
+        var rest = Array(args.dropFirst())
+        while !rest.isEmpty {
+            let a = rest.removeFirst()
+            switch io.parse(a, &rest) {
+            case .consumed: continue
+            case .error(let m): return usageFailure(m)
+            case .notMine: break
+            }
+            switch a {
+            case "--dry-run": dryRun = true
+            default:
+                if a.hasPrefix("-") && a != "-" { return usageFailure("Option inconnue : \(a)", "forma run <recette> <fichiers…> [--dry-run] [--json]") }
+                io.addPath(a)
+            }
+        }
+        if io.output != nil || io.overwrite { return usageFailure("Une recette a sa propre destination : -o et --overwrite ne s'y appliquent pas.") }
+        let paths = io.paths.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        guard !paths.isEmpty else { fputs("forma run <recette> <fichiers…> [--dry-run] [--json]\n", stderr); return 2 }
+        if let missing = io.missing { fputs("✗ Introuvable : \(missing)\n", stderr); return CLIExitCode.inputMissing.rawValue }
+        let reporter = CLIReporter(command: "run", options: io)
+        if recipe.isChain {
+            return runChain(recipe, paths + (dryRun ? ["--dry-run"] : []) + (reporter.isJSON ? ["--json"] : []), prefs: prefs, reporter: reporter)
+        }
+        let json = reporter.isJSON, quiet = reporter.mode != .text || io.quiet
         var r = ExternalRequest(source: .cli, action: .recipe, paths: paths)
         r.recipe = recipe.id
         let plan: JobPlan
-        do { plan = try RequestPlanner.plan(r, prefs: prefs) } catch { fputs("✗ \(error.localizedDescription)\n", stderr); return 1 }
+        do { plan = try RequestPlanner.plan(r, prefs: prefs) } catch { fputs("✗ \(error.localizedDescription)\n", stderr); return exitCode(for: error).rawValue }
+        if dryRun {
+            print("\(plan.title) · \(plan.files.count) fichier\(plan.files.count > 1 ? "s" : "")\(plan.ignored > 0 ? " · \(plan.ignored) ignoré(s)" : "")")
+            for f in plan.files { print("  \(f.url.path)\(f.target.map { " → \($0.name)" } ?? "")") }
+            return 0
+        }
         guard !plan.files.isEmpty else {
             if json { print("[]") }
-            fputs("Aucun fichier compatible avec la recette « \(recipe.name) ».\n", stderr); return 1
+            fputs("Aucun fichier compatible avec la recette « \(recipe.name) ».\n", stderr); return CLIExitCode.unsupportedFormat.rawValue
         }
-        if !json { print("\(plan.title) · \(plan.files.count) fichier\(plan.files.count > 1 ? "s" : "")\(plan.ignored > 0 ? " (\(plan.ignored) ignoré(s))" : "")") }
+        reporter.start(inputs: plan.files.count)
+        if !quiet { print("\(plan.title) · \(plan.files.count) fichier\(plan.files.count > 1 ? "s" : "")\(plan.ignored > 0 ? " (\(plan.ignored) ignoré(s))" : "")") }
         let sem = DispatchSemaphore(value: 0)
-        nonisolated(unsafe) var failures: Int32 = 0
         nonisolated(unsafe) var report: [[String: Any]] = []
         let batch = UUID()
         let dropSettings = prefs.drop
@@ -509,14 +411,17 @@ enum CLI {
                         let t = Date()
                         do {
                             let res = try await Pipeline.run(input: f.url, mode: plan.mode, snapshot: plan.snapshot, index: i + 1, targetOverride: f.target,
-                                                             outputFolder: f.outputFolder, origin: .cli, batch: batch) { _ in }
+                                                             outputFolder: f.outputFolder, origin: io.origin, batch: batch) { p in reporter.progress(f.url, p) }
                             if let dropOptions = plan.drop {
                                 for o in res.outputs {
                                     do {
-                                        let up = try await DropUploader.upload(o, options: dropOptions, prefs: dropSettings, origin: .cli, batch: batch, entry: res.historyID)
+                                        let up = try await DropUploader.upload(o, options: dropOptions, prefs: dropSettings, origin: io.origin, batch: batch, entry: res.historyID)
                                         links.append(up.url)
-                                        if !json { print("  ↑ \(up.url)") }
-                                    } catch { fputs("✗ \(o.lastPathComponent) : \(error.localizedDescription)\n", stderr) }
+                                        if !quiet { print("  ↑ \(up.url)") }
+                                    } catch {
+                                        reporter.failed(f.url, error)
+                                        if reporter.isText { fputs("✗ \(o.lastPathComponent) : \(error.localizedDescription)\n", stderr) }
+                                    }
                                 }
                             }
                             return (f.url, .success(res), Date().timeIntervalSince(t))
@@ -528,10 +433,12 @@ enum CLI {
                     if json { report.append(resultJSON(u, res, t, mode: plan.mode)) }
                     switch res {
                     case .success(let out):
-                        if !json { print(out.outputs.isEmpty ? "• \(u.lastPathComponent): \(out.note ?? "inchangé")" : "✓ \(u.lastPathComponent) → \(out.outputs.map(\.lastPathComponent).joined(separator: ", ")) · \(out.outputSize.formattedBytes)") }
+                        if out.outputs.isEmpty { reporter.skipped(u, out.note ?? "inchangé") }
+                        else { reporter.done(u, outputs: out.outputs, seconds: t) }
+                        if !quiet { print(out.outputs.isEmpty ? "• \(u.lastPathComponent): \(out.note ?? "inchangé")" : "✓ \(u.lastPathComponent) → \(out.outputs.map(\.lastPathComponent).joined(separator: ", ")) · \(out.outputSize.formattedBytes)") }
                     case .failure(let e):
-                        failures += 1
-                        if !json { fputs("✗ \(u.lastPathComponent): \(e.localizedDescription)\n", stderr) }
+                        reporter.failed(u, e)
+                        if reporter.isText { fputs("✗ \(u.lastPathComponent): \(e.localizedDescription)\n", stderr) }
                     }
                     add()
                 }
@@ -542,9 +449,9 @@ enum CLI {
         if json { printJSON(report) }
         if !links.isEmpty, plan.drop?.copyLink ?? dropSettings.copyLink {
             MainActor.assumeIsolated { DropUploader.copy(links) }
-            if !json { print(links.count == 1 ? "Lien Drop copié dans le presse-papiers." : "\(links.count) liens Drop copiés dans le presse-papiers.") }
+            if !quiet { print(links.count == 1 ? "Lien Drop copié dans le presse-papiers." : "\(links.count) liens Drop copiés dans le presse-papiers.") }
         }
-        return failures == 0 ? 0 : 1
+        return reporter.finish()
     }
 
     /// `forma finder status|enable|disable|reset|menu [--container|--toolbar] <fichiers…>`
@@ -615,6 +522,7 @@ enum CLI {
 
     static let usage = """
     forma — convertisseur & compresseur local (images, vidéo, audio, PDF, documents)
+    « forma <commande> --help » : l'aide d'une commande, sans rien exécuter.
 
     UTILISATION
       forma convert <fichiers|dossiers…> --to <format> [options]
@@ -638,13 +546,18 @@ enum CLI {
       -p, --preset <nom>       maximum_quality | high_quality | balanced | web_optimized | social_media | maximum_compression
           --target-size <taille>  ex. 500KB, 2MB (images)
       -r, --resize <WxH|W|N%>  redimensionner (tenir dans WxH)
-          --strip / --keep-metadata
-          --codec <h264|hevc|av1|vp9|prores>   --resolution <1080|720…>   --no-hw
-      -o, --out <dossier>      dossier de sortie
+          --strip [catégories] / --keep <catégories> / --keep-metadata / --metadata stripall|essential|keepall
+                               catégories : location, camera, date, copyright, icc, orientation, serial, thumbnail
+          --copyright <texte> --artist <nom> --credit <texte> --contact <contact>   écrits dans chaque image
+          --codec <h264|hevc|av1|vp9|prores>   --resolution <4k|1440p|1080p|720p|480p|360p>   --no-hw
+      -o, --out <dossier>      dossier de sortie ; un dossier donné en entrée y garde ses sous-dossiers
+      -i, --input <chemin|->   une entrée de plus ; « - » lit un chemin par ligne sur l'entrée standard
+          --pattern <motif>    nom des résultats : {original} {date} {sequence:3} {format}… (voir Réglages)
           --replace            remplacer les originaux (compression, originaux à la Corbeille)
           --overwrite          écraser les fichiers existants
           --quiet
           --json               résultat en JSON (pour les scripts et Copia)
+          --text / --ndjson    texte ou événements JSON, quelle que soit la sortie
           --drop [--expiry 7d] [--direct]   envoie ensuite chaque résultat sur Drop et copie le lien
 
       forma optimize <images…> [--app <bundle id>] [--force] [-o <dossier>] [--json]
@@ -705,7 +618,16 @@ enum CLI {
 
     DOSSIERS SURVEILLÉS (traités par l'app Forma ouverte)
       forma watch list [--json]
-      forma watch add <dossier> [--action compress|convert|upscale|images-to-pdf|combine-pdfs] [--to <format>] [-r] [-o <sous-dossier>]
+      forma watch add <dossier> [--action compress|convert|upscale|crop|transcribe|…] [--to <format>] [-r] [-o <sous-dossier>]
       forma watch remove <id|dossier> [--yes]     (forma watch help pour toutes les options)
+
+    SCRIPTS
+      Toutes les commandes de fichiers acceptent -i <chemin|->, --text, --ndjson et --origin. Quand la sortie est
+      redirigée (pipe, fichier), elles écrivent un événement JSON par ligne : start, progress, done, skipped,
+      failed, warning, puis completed {produced, failed, skipped, exitCode}. --text garde les lignes lisibles,
+      --json donne un seul document à la fin, FORMA_OUTPUT=text|ndjson|json choisit pour toutes les commandes.
+      Codes de sortie : 0 ok · 1 échec · 2 commande incorrecte · 4 fichier introuvable · 5 format refusé
+      6 serveur ou app injoignable · 7 interrompu · 8 disque ou droits · 9 lot en partie raté · 10 moteur absent
+      11 fichier abîmé · 12 modèle absent. Deux entrées qui donneraient le même nom : les suivantes sont numérotées.
     """
 }

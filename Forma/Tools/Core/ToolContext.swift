@@ -32,6 +32,28 @@ final class ToolContext: @unchecked Sendable {
 
     private let onProgress: @Sendable (Double) -> Void
     private let lock = NSLock()
+    private var observerHandler: (@Sendable (Event) -> Void)?
+    private var renameHandler: (@Sendable (URL, String) -> String)?
+
+    /// What happened to an input, for a caller that reports file by file (the CLI's NDJSON events).
+    enum Event: Sendable {
+        case recorded(inputs: [URL], outputs: [URL])
+        case skipped(URL, String)
+        case failed(URL, String, Error?)
+    }
+
+    /// Told of every recorded run, skipped input and failed input.
+    var observer: (@Sendable (Event) -> Void)? {
+        get { lock.withLock { observerHandler } }
+        set { lock.withLock { observerHandler = newValue } }
+    }
+
+    /// Names results instead of the tool (CLI `--pattern`): gets the input and the tool's base name, gives the base
+    /// name to use. The prefix, the suffix and the free-name rule still apply.
+    var renamer: (@Sendable (URL, String) -> String)? {
+        get { lock.withLock { renameHandler } }
+        set { lock.withLock { renameHandler = newValue } }
+    }
     private var stopped = false
     private var reserved = Set<String>()
     private var temporaries: [URL] = []
@@ -89,7 +111,7 @@ final class ToolContext: @unchecked Sendable {
     /// on disk and not handed out earlier in this run, unless `overwrite`.
     func destination(base: String, ext: String, near input: URL) throws -> URL {
         let fm = FileManager.default
-        let base = namePrefix + base + nameSuffix
+        let base = namePrefix + (renamer?(input, base) ?? base) + nameSuffix
         var folder = input.deletingLastPathComponent()
         if let o = outputOverride {
             if o.hasDirectoryPath || o.isDirectory || o.pathExtension.isEmpty {
@@ -159,10 +181,12 @@ final class ToolContext: @unchecked Sendable {
 
     func skip(_ input: URL, _ reason: String) {
         lock.withLock { issues.append(ToolIssue(input: input, message: reason, skipped: true)) }
+        observer?(.skipped(input, reason))
     }
 
-    func fail(_ input: URL, _ message: String) {
+    func fail(_ input: URL, _ message: String, error: Error? = nil) {
         lock.withLock { issues.append(ToolIssue(input: input, message: message, skipped: false)) }
+        observer?(.failed(input, message, error))
     }
 
     func issue(for input: URL) -> ToolIssue? { lock.withLock { issues.last { $0.input == input } } }
@@ -199,6 +223,7 @@ final class ToolContext: @unchecked Sendable {
             trashed.removeAll()
             if let id { entries.append(id) }
         }
+        observer?(.recorded(inputs: inputs, outputs: outputs))
         return id
     }
 }

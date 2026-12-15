@@ -13,7 +13,7 @@ enum Pipeline {
 
     static func run(input: URL, mode: ProcessMode, snapshot: ProcessingSnapshot, index: Int,
                     targetOverride: FormatDescriptor? = nil, outputFolder: URL? = nil,
-                    origin: HistoryOrigin = .app, batch: UUID? = nil,
+                    origin: HistoryOrigin = .app, batch: UUID? = nil, nameSuffix: String = "",
                     progress: @escaping @Sendable (Double) -> Void) async throws -> PipelineResult {
         let fm = FileManager.default
         let started = Date()
@@ -94,7 +94,7 @@ enum Pipeline {
         } else {
             for p in produced {
                 guard let dest = try OutputResolver.destination(for: input, format: format, mode: mode, settings: snapshot.output,
-                                                                 index: index, suffix: p.suffix, overrideFolder: outputFolder,
+                                                                 index: index, suffix: nameSuffix.isEmpty ? p.suffix : nameSuffix + (p.suffix ?? ""), overrideFolder: outputFolder,
                                                                  upscaleFactor: UpscaleFactor(scale: snapshot.upscaleFactor).rawValue) else {
                     try? fm.removeItem(at: p.url)
                     continue

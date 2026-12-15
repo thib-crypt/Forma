@@ -10,7 +10,7 @@ extension ToolID {
         func key(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
         let k = key(text)
         guard !k.isEmpty else { return nil }
-        return allCases.first { key($0.rawValue) == k }
+        return allCases.first { key($0.rawValue) == k } ?? allCases.first { $0.cliCommand.map(key) == k }
     }
 }
 

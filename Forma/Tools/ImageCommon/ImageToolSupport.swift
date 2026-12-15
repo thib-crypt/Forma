@@ -25,7 +25,7 @@ enum PerInputRun {
             } catch {
                 if error is CancellationError || ctx.isCancelled { throw CancellationError() }
                 if inputs.count == 1 { throw error }
-                ctx.fail(input, error.localizedDescription)
+                ctx.fail(input, error.localizedDescription, error: error)
                 if firstError == nil { firstError = error }
             }
         }
@@ -61,7 +61,7 @@ enum PerInputRun {
                 case .failure(let skip as ToolSkip): ctx.skip(inputs[n], skip.reason)
                 case .failure(let error):
                     if error is CancellationError || ctx.isCancelled { group.cancelAll(); throw CancellationError() }
-                    ctx.fail(inputs[n], error.localizedDescription)
+                    ctx.fail(inputs[n], error.localizedDescription, error: error)
                     if firstError == nil { firstError = error }
                 }
             }

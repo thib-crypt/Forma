@@ -40,7 +40,7 @@ extension CLI {
             } catch { fputs("✗ \(error.localizedDescription)\n", stderr); return 1 }
         }
         let plan: ToolJobPlan
-        do { plan = try ToolJobs.plan(r, prefs: prefs) } catch { fputs("✗ \(error.localizedDescription)\n", stderr); return 1 }
+        do { plan = try ToolJobs.plan(r, prefs: prefs) } catch { fputs("✗ \(error.localizedDescription)\n", stderr); return exitCode(for: error).rawValue }
         if mode == .dryRun {
             print("\n\(plan.title) · \(plan.units.count) passage\(plan.units.count > 1 ? "s" : "")\(plan.ignored > 0 ? " · \(plan.ignored) fichier(s) ignoré(s)" : "")")
             for (i, unit) in plan.units.enumerated() {
@@ -52,7 +52,7 @@ extension CLI {
             if let d = plan.drop { print("  Drop : résultats envoyés\(d.expiry.map { ", expiration \($0.label.lowercased())" } ?? ""), lien copié") }
             return 0
         }
-        guard !plan.units.isEmpty else { fputs("✗ Aucun fichier que « \(plan.tool.label) » accepte.\n", stderr); return 1 }
+        guard !plan.units.isEmpty else { fputs("✗ Aucun fichier que « \(plan.tool.label) » accepte.\n", stderr); return CLIExitCode.unsupportedFormat.rawValue }
         HistoryStore.shared.enabled = prefs.historyEnabled
         let started = Date()
         let sem = DispatchSemaphore(value: 0)
@@ -360,7 +360,7 @@ extension CLI {
 
 extension ToolID {
     /// The name of the tool's CLI command (`combine-pdfs`), or its id.
-    var cliName: String { CLI.toolCommands.first { $0.value == self }?.key ?? rawValue }
+    var cliName: String { cliCommand ?? rawValue }
 }
 
 // MARK: - forma presets
@@ -554,90 +554,11 @@ extension CLI {
         return 0
     }
 
+    /// Generated from `CLICatalog`: every command, its subcommands and options.
     static var zshCompletion: String {
-        let described: [(String, String)] = [
-            ("convert", "convertit des fichiers"), ("compress", "compresse des fichiers"), ("upscale", "agrandit des images ×2"),
-            ("optimize", "règles du presse-papiers sur des images"), ("history", "derniers traitements"), ("undo", "annule le dernier lot"),
-            ("formats", "formats de sortie"), ("tools", "état des moteurs"), ("version", "versions de Forma et des moteurs"),
-            ("info", "type et taille de fichiers"), ("run", "applique une recette"), ("request", "confie un travail à Forma"),
-            ("drop", "envoie sur Drop"), ("finder", "extensions Finder et Partager"), ("watch", "dossiers surveillés"),
-            ("presets", "préréglages"), ("completion", "complétion du shell"), ("help", "aide"),
-        ] + toolCommands.keys.sorted().map { ($0, toolCommands[$0]!.label) }
-        let commandLines = described.map { "    '\($0.0):\($0.1.replacingOccurrences(of: "'", with: "’"))'" }.joined(separator: "\n")
         let formats = (FormatCatalog.images + FormatCatalog.video + FormatCatalog.audio + FormatCatalog.office).map { $0.ext }
-        let formatList = Array(Set(formats)).sorted().joined(separator: " ")
         let presetIDs = (CompressionPreset.allCases.map(\.rawValue) + VideoPreset.allCases.map(\.rawValue) + AudioPreset.allCases.map(\.rawValue))
-            .filter { $0 != "custom" }.joined(separator: " ")
-        let actions = (ProcessMode.allCases.map(\.rawValue) + ToolID.allCases.filter(\.isWatchable).map(\.cliName)).joined(separator: " ")
-        let tools = toolCommands.keys.sorted().joined(separator: " ")
-        return """
-        #compdef forma
-        # Complétion zsh de forma (générée par `forma completion zsh`).
-
-        _forma() {
-          local -a commands
-          commands=(
-        \(commandLines)
-          )
-          if (( CURRENT == 2 )); then
-            _describe -t commands 'commande forma' commands
-            return
-          fi
-          case $words[2] in
-            convert|compress|upscale|optimize)
-              _arguments -s \\
-                '(-t --to)'{-t,--to}'[format de sortie]:format:(\(formatList))' \\
-                '(-p --preset)'{-p,--preset}'[préréglage]:préréglage:(\(presetIDs))' \\
-                '(-q --quality)'{-q,--quality}'[qualité 1-100]:qualité:' \\
-                '(-r --resize)'{-r,--resize}'[redimensionner]:taille:' \\
-                '(-o --out)'{-o,--out}'[dossier de sortie]:dossier:_files -/' \\
-                '--target-size[poids visé]:taille:' '--strip[retire les métadonnées]' '--keep-metadata' \\
-                '--replace' '--overwrite' '--quiet' '--json' \\
-                '*:fichier:_files' ;;
-            watch)
-              if (( CURRENT == 3 )); then
-                _values 'sous-commande' list add remove
-                return
-              fi
-              case $words[3] in
-                add) _arguments \\
-                  '--action[action]:action:(\(actions))' \\
-                  '--to[format de conversion]:format:(\(formatList))' \\
-                  '-r[inclut les sous-dossiers]' '-o[sous-dossier ou dossier des résultats]:dossier:_files -/' \\
-                  '--same-folder' '--prefix:texte:' '--suffix:texte:' '--strip' \\
-                  '--preset:préréglage:(\(presetIDs))' '--types:types:' '--min-size:taille:' '--max-size:taille:' \\
-                  '--existing' '--delete-originals' '--window:secondes:' '--disabled' '--json' \\
-                  '1:dossier:_files -/' ;;
-                remove) _arguments '--yes' '1:dossier:_files -/' ;;
-                list) _arguments '--json' ;;
-              esac ;;
-            presets)
-              if (( CURRENT == 3 )); then
-                _values 'sous-commande' list show
-              else
-                _arguments '--kind:type:(image video audio)' '--json' '1:préréglage:(\(presetIDs))'
-              fi ;;
-            request)
-              if (( CURRENT == 3 )); then
-                _values 'action' convert compress upscale recipe open undo clipboard tool \(tools)
-              elif [[ $words[3] == tool && CURRENT == 4 ]]; then
-                _values 'outil' \(tools)
-              else
-                _arguments '--option:clé=valeur:' '--options:json:' '--dry-run' '--here' '*:fichier:_files'
-              fi ;;
-            version) _arguments '--json' ;;
-            history) _arguments '-n:nombre:' '--json' ;;
-            finder) _values 'action' status enable disable reset menu ;;
-            completion) _values 'shell' zsh ;;
-            *) _files ;;
-          esac
-        }
-
-        if [[ $zsh_eval_context[-1] == loadautofunc ]]; then
-          _forma "$@"
-        else
-          compdef _forma forma
-        fi
-        """
+            .filter { $0 != "custom" }
+        return CLICatalog.zshCompletion(formats: Array(Set(formats)).sorted(), presets: presetIDs)
     }
 }

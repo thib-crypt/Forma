@@ -37,39 +37,23 @@ enum NamePattern {
 }
 
 enum OutputResolver {
+    /// The pattern that names the results of `mode`.
+    static func patternKey(for mode: ProcessMode, settings: OutputSettings) -> WritableKeyPath<OutputSettings, String> {
+        switch mode {
+        case .compress where !settings.samePatternForCompress: \.compressPattern
+        case .upscale: \.upscalePattern
+        default: \.convertPattern
+        }
+    }
+
     /// Where the result of `input` should go. Returns nil when the policy says to skip.
     static func destination(for input: URL, format: FormatDescriptor, mode: ProcessMode,
                             settings: OutputSettings, index: Int, suffix: String? = nil,
                             overrideFolder: URL? = nil, upscaleFactor: Int = 2) throws -> URL? {
         let fm = FileManager.default
-        var folder: URL
-        if let overrideFolder {
-            folder = overrideFolder
-        } else {
-            switch settings.destination {
-            case .alongside: folder = input.deletingLastPathComponent()
-            case .subfolder: folder = input.deletingLastPathComponent().appendingPathComponent(settings.subfolderName.isEmpty ? "Forma" : settings.subfolderName)
-            case .custom:
-                guard let p = settings.customFolderPath else { throw ToolError("Dossier de sortie personnalisé non configuré.") }
-                folder = URL(fileURLWithPath: p)
-            }
-        }
+        let (url, folder, base) = try planned(for: input, format: format, mode: mode, settings: settings, index: index, suffix: suffix,
+                                              overrideFolder: overrideFolder, upscaleFactor: upscaleFactor)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-
-        let pattern: String
-        switch mode {
-        case .compress where !settings.samePatternForCompress: pattern = settings.compressPattern
-        case .upscale: pattern = UpscaleNaming.pattern(settings.upscalePattern, factor: upscaleFactor)
-        default: pattern = settings.convertPattern
-        }
-        var base = NamePattern.render(pattern, NamePattern.context(for: input, format: format, index: index))
-        if let suffix { base += suffix }
-        var url = folder.appendingPathComponent(base).appendingPathExtension(format.ext)
-
-        // Never overwrite the source itself (unless "replace originals", handled by the pipeline via a temp file).
-        if url.standardizedFileURL.path == input.standardizedFileURL.path {
-            url = folder.appendingPathComponent(base + ["compress": "_compressed", "upscale": "_x\(upscaleFactor)"][mode.rawValue, default: "_converted"]).appendingPathExtension(format.ext)
-        }
         guard fm.fileExists(atPath: url.path) else { return url }
         switch settings.conflict {
         case .overwrite: return url
@@ -82,6 +66,35 @@ enum OutputResolver {
                 n += 1
             }
         }
+    }
+
+    /// The place `destination` starts from, without looking at the disk: the CLI finds the results of a batch that
+    /// would share a name with it. Returns the file, its folder and the base name before any fix.
+    static func planned(for input: URL, format: FormatDescriptor, mode: ProcessMode, settings: OutputSettings, index: Int,
+                        suffix: String? = nil, overrideFolder: URL? = nil, upscaleFactor: Int = 2) throws -> (URL, URL, String) {
+        var folder: URL
+        if let overrideFolder {
+            folder = overrideFolder
+        } else {
+            switch settings.destination {
+            case .alongside: folder = input.deletingLastPathComponent()
+            case .subfolder: folder = input.deletingLastPathComponent().appendingPathComponent(settings.subfolderName.isEmpty ? "Forma" : settings.subfolderName)
+            case .custom:
+                guard let p = settings.customFolderPath else { throw ToolError("Dossier de sortie personnalisé non configuré.") }
+                folder = URL(fileURLWithPath: p)
+            }
+        }
+        let key = patternKey(for: mode, settings: settings)
+        let pattern = mode == .upscale ? UpscaleNaming.pattern(settings[keyPath: key], factor: upscaleFactor) : settings[keyPath: key]
+        var base = NamePattern.render(pattern, NamePattern.context(for: input, format: format, index: index))
+        if let suffix { base += suffix }
+        var url = folder.appendingPathComponent(base).appendingPathExtension(format.ext)
+
+        // Never overwrite the source itself (unless "replace originals", handled by the pipeline via a temp file).
+        if url.standardizedFileURL.path == input.standardizedFileURL.path {
+            url = folder.appendingPathComponent(base + ["compress": "_compressed", "upscale": "_x\(upscaleFactor)"][mode.rawValue, default: "_converted"]).appendingPathExtension(format.ext)
+        }
+        return (url, folder, base)
     }
 
     /// A unique temp file in the same volume as `near` (so the final move is atomic and instant). The system makes a
