@@ -20,6 +20,19 @@ private func toolTitles(_ nodes: [MenuNode]) -> Set<String> {
     Set(entries(nodes).filter { $0.value.tool != nil }.keys)
 }
 
+/// The PDF tools of lot 2: exact lists for them; the tools of later lots (Rogner takes PDF too…) add their own entries.
+private let pdfTools: Set<ToolID> = [.combinePDFs, .splitPDF, .organizePages, .imagesToPDF]
+
+private func pdfToolTitles(_ nodes: [MenuNode]) -> Set<String> {
+    Set(entries(nodes).filter { $0.value.tool.map(pdfTools.contains) ?? false }.keys)
+}
+
+/// Every tool entry of a selection takes all of its kinds.
+private func toolsTake(_ names: String...) -> Bool {
+    let sel = MenuBuilder.summarize(urls(names))
+    return MenuBuilder.tools(for: sel).allSatisfy { t in sel.kinds.allSatisfy(t.accepts.contains) && sel.exts.allSatisfy { t.takes(URL(fileURLWithPath: "x." + $0)) } }
+}
+
 private func dropConfig() -> MenuConfig {
     var c = MenuConfig()
     c.drop = DropMenuConfig(finder: true, share: true, expiry: .never, host: "drop.example.com")
@@ -31,7 +44,8 @@ struct ToolMenuTests {
 
     @Test func onePDF() {
         let e = entries(nodes("rapport.pdf"))
-        #expect(toolTitles(nodes("rapport.pdf")) == ["Forma › Diviser un PDF", "Forma › Organiser les pages…"])
+        #expect(pdfToolTitles(nodes("rapport.pdf")) == ["Forma › Diviser un PDF", "Forma › Organiser les pages…"])
+        #expect(toolsTake("rapport.pdf"))
         #expect(e["Forma › Diviser un PDF"]?.action == .tool)
         #expect(e["Forma › Diviser un PDF"]?.tool == .splitPDF)
         // Organiser needs its window: the entry opens its page with the PDF.
@@ -42,21 +56,25 @@ struct ToolMenuTests {
     }
 
     @Test func twoPDFs() {
-        #expect(toolTitles(nodes("a.pdf", "b.pdf")) == ["Forma › Combiner des PDF", "Forma › Diviser un PDF"])
+        #expect(pdfToolTitles(nodes("a.pdf", "b.pdf")) == ["Forma › Combiner des PDF", "Forma › Diviser un PDF"])
+        #expect(toolsTake("a.pdf", "b.pdf"))
         #expect(entries(nodes("a.pdf", "b.pdf"))["Forma › Combiner des PDF"]?.tool == .combinePDFs)
         // PostScript has the PDF's kind but no PDF tool takes it.
-        #expect(toolTitles(nodes("a.pdf", "logo.eps")).isEmpty)
+        #expect(pdfToolTitles(nodes("a.pdf", "logo.eps")).isEmpty)
+        #expect(toolsTake("a.pdf", "logo.eps"))
     }
 
     @Test func images() {
-        #expect(toolTitles(nodes("scan 1.jpg")) == ["Forma › Images en PDF"])
-        #expect(toolTitles(nodes("scan 1.jpg", "scan 2.png", "scan 10.heic")) == ["Forma › Images en PDF"])
+        #expect(pdfToolTitles(nodes("scan 1.jpg")) == ["Forma › Images en PDF"])
+        #expect(pdfToolTitles(nodes("scan 1.jpg", "scan 2.png", "scan 10.heic")) == ["Forma › Images en PDF"])
+        #expect(toolsTake("scan 1.jpg", "scan 2.png", "scan 10.heic"))
         #expect(entries(nodes("a.jpg"))["Forma › Images en PDF"]?.action == .tool)
     }
 
     @Test func mixedSelection() {
-        // No current tool takes images and PDF together, nor images and videos: the mixed menu has no tool entry.
-        #expect(toolTitles(nodes("a.jpg", "b.pdf")).isEmpty)
+        // No PDF tool takes images and PDF together, and no tool takes images, videos and audio.
+        #expect(pdfToolTitles(nodes("a.jpg", "b.pdf")).isEmpty)
+        #expect(toolsTake("a.jpg", "b.pdf"))
         #expect(toolTitles(nodes("a.jpg", "b.mov", "c.mp3")).isEmpty)
         // …but it still has its conversions.
         #expect(entries(nodes("a.jpg", "b.pdf"))["Forma › Convertir chaque type avec ses réglages par défaut"] != nil)
@@ -66,7 +84,8 @@ struct ToolMenuTests {
     }
 
     @Test func otherSelectionsHaveNoTools() {
-        #expect(toolTitles(nodes("clip.mov")).isEmpty)          // Transcrire, Assembler… not built yet
+        #expect(pdfToolTitles(nodes("clip.mov")).isEmpty)
+        #expect(toolsTake("clip.mov"))                           // Transcrire… once built
         #expect(toolTitles(nodes("a.pdf", "notes.zip")).isEmpty) // something unsupported
         let folder = URL(fileURLWithPath: "/tmp/forma-tests/Scans", isDirectory: true)
         #expect(MenuBuilder.tools(for: MenuBuilder.summarize([folder])).isEmpty)
@@ -176,9 +195,9 @@ struct ShareRequestTests {
         var sel = SelectionSummary()
         sel.counts = [.document: 2]
         sel.exts = ["pdf"]
-        #expect(MenuBuilder.tools(for: sel) == [.combinePDFs, .splitPDF])
+        #expect(MenuBuilder.tools(for: sel).filter(pdfTools.contains) == [.combinePDFs, .splitPDF])
         sel.counts = [.document: 1]
-        #expect(MenuBuilder.tools(for: sel) == [.splitPDF, .organizePages])
+        #expect(MenuBuilder.tools(for: sel).filter(pdfTools.contains) == [.splitPDF, .organizePages])
         sel.unsupported = 1
         #expect(MenuBuilder.tools(for: sel).isEmpty)
     }

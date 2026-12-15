@@ -69,7 +69,7 @@ extension ToolID {
     /// Files a selection needs for the tool to make sense in a menu (combining one PDF does nothing).
     var minimumMenuInputs: Int {
         switch self {
-        case .combinePDFs, .combineVideos, .mergeAudio: 2
+        case .combinePDFs, .combineVideos, .mergeAudio, .slideshow: 2
         default: 1
         }
     }

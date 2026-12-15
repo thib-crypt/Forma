@@ -103,3 +103,28 @@ struct RecipeStepsTests {
         #expect(Set(r.kinds) == ToolID.splitPDF.accepts)
     }
 }
+
+@Suite("Lot 9 · recettes à étapes dans le menu du Finder")
+struct RecipeStepsMenuTests {
+    private func titles(_ names: [String], _ recipes: [Recipe]) -> [String] {
+        var c = MenuConfig()
+        c.recipes = recipes.map(\.summary)
+        let urls = names.map { URL(fileURLWithPath: "/tmp/forma-tests/\($0)") }
+        return MenuBuilder.build(MenuBuilder.summarize(urls), config: c, place: .items)
+            .flatMap { $0.entries }.map { $0.path.joined(separator: " › ") }
+    }
+
+    @Test func chainRecipesFollowTheirFirstStep() {
+        var extraits = Recipe(name: "Extraits")
+        extraits.steps = [RecipeStep(tool: .splitPDF), RecipeStep(tool: .convert, options: ["to": .string("PNG")])]
+        var planche = Recipe(name: "Planche")
+        planche.steps = [RecipeStep(tool: .convert, options: ["to": .string("JPEG")]), RecipeStep(tool: .imagesToPDF)]
+        let recipes = [extraits, planche]
+        let pdf = titles(["a.pdf"], recipes)
+        #expect(pdf.contains("Forma › Extraits"))
+        #expect(pdf.contains("Forma › Planche"))
+        let jpg = titles(["a.jpg"], recipes)
+        #expect(!jpg.contains("Forma › Extraits"))
+        #expect(jpg.contains("Forma › Planche"))
+    }
+}
