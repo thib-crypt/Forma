@@ -3,7 +3,8 @@ import AppKit
 
 /// `forma` command-line interface (the app binary itself, symlinked into /usr/local/bin).
 enum CLI {
-    static let commands: Set<String> = ["convert", "compress", "upscale", "formats", "tools", "help", "--help", "-h", "--version", "version", "info", "history", "undo", "optimize", "request", "run", "finder", "drop"]
+    static let commands: Set<String> = ["convert", "compress", "upscale", "formats", "tools", "help", "--help", "-h", "--version", "version", "info", "history", "undo", "optimize", "request", "run", "finder", "drop",
+                                          "combine-pdfs", "split-pdf", "organize-pages", "images-to-pdf"]
 
     static func shouldHandle(_ args: [String]) -> Bool {
         guard args.count > 1 else { return false }
@@ -34,6 +35,7 @@ enum CLI {
         case "run": return runRecipe(rest)
         case "finder": return finder(rest)
         case "drop": return drop(rest)
+        case let c where toolCommands[c] != nil: return tool(toolCommands[c]!, rest)
         case "info":
             for p in rest {
                 let u = URL(fileURLWithPath: p)
@@ -311,7 +313,7 @@ enum CLI {
         for e in list {
             let flag = e.isUndone ? "↩" : e.outputURLs.contains(where: { FileManager.default.fileExists(atPath: $0.path) }) ? "✓" : "?"
             let pct = e.savings.map { $0 > 0.005 ? " (−\(Int(($0 * 100).rounded())) %)" : "" } ?? ""
-            print("\(flag) \(df.string(from: e.date))  \(e.tool.label.padding(toLength: 10, withPad: " ", startingAt: 0)) \(e.input.lastPathComponent) → \(e.outputs.first.map { ($0.path as NSString).lastPathComponent } ?? "—") · \(e.outputSize.formattedBytes)\(pct)\(e.origin == .app ? "" : "  [\(e.origin.label)]")  \(e.id.uuidString.prefix(8))")
+            print("\(flag) \(df.string(from: e.date))  \(e.tool.label.padding(toLength: 20, withPad: " ", startingAt: 0)) \(e.input.lastPathComponent) → \(e.outputs.first.map { ($0.path as NSString).lastPathComponent } ?? "—") · \(e.outputSize.formattedBytes)\(pct)\(e.origin == .app ? "" : "  [\(e.origin.label)]")  \(e.id.uuidString.prefix(8))")
         }
         return 0
     }
@@ -607,6 +609,17 @@ enum CLI {
 
       forma optimize <images…> [--app <bundle id>] [--force] [-o <dossier>] [--json]
                                applique les règles de l'optimiseur de presse-papiers
+
+    OUTILS PDF
+      forma combine-pdfs <a.pdf> <b.pdf>… [--name <nom>] [-o <fichier|dossier>]
+                               un seul PDF dans l'ordre donné : « <premier> (combiné).pdf »
+      forma split-pdf <pdf…> [--pages 1-3,5,8-] [-o <dossier>]
+                               un PDF par plage (« <nom>-1-3.pdf »), ou un par page sans --pages
+      forma organize-pages <pdf> --pages 3,1-2,5- [--rotate 90] [--name <nom>]
+                               nouveau PDF avec ces pages dans cet ordre : « <nom> (modifié).pdf »
+      forma images-to-pdf <images…> [--page-size fit|a4|letter|210x297mm] [--quality 40-100] [--password <mdp>]
+                               une page par image : « <première image>.pdf »
+      Ces commandes acceptent aussi --overwrite, --json et --quiet. Les résultats vont dans l'historique.
 
     RECETTES & INTÉGRATION FINDER
       forma run <recette> <fichiers…> [--json]   applique une recette (forma run --list)

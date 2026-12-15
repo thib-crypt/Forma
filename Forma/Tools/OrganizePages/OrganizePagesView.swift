@@ -139,6 +139,8 @@ private struct PageRow: View {
         }
         .frame(width: height * 0.78, height: height)
         .rotationEffect(.degrees(Double(page.rotation)))
+        // Turned a quarter, the page must still fit its slot.
+        .scaleEffect(page.rotation % 180 == 0 ? 1 : 0.78)
         .animation(.smooth(duration: 0.25), value: page.rotation)
         .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
     }
@@ -155,6 +157,7 @@ private struct LargePagePreview: View {
             if let image {
                 Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                     .rotationEffect(.degrees(Double(page.rotation)))
+                    .scaleEffect(page.rotation % 180 == 0 ? 1 : 520 / 600)
             } else {
                 ProgressView()
             }

@@ -30,10 +30,6 @@ struct AnyToolRunner: Sendable {
     func run(_ inputs: [URL], options: Data?, context: ToolContext) async throws -> [URL] {
         try await body(inputs, options, context)
     }
-
-    func run<O: Encodable>(_ inputs: [URL], options: O, context: ToolContext) async throws -> [URL] {
-        try await body(inputs, try JSONEncoder().encode(options), context)
-    }
 }
 
 /// The registry: ToolID → runner.

@@ -58,6 +58,7 @@
 		7493D626E40ACC54169B791E /* ProgressHUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4909793B642337A852CDA6E4 /* ProgressHUD.swift */; };
 		7D64D5D220B1B12F53865EA6 /* ToolStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 105789EA65F830C6138037CE /* ToolStore.swift */; };
 		7DBD6EF71BA1AEF9A4E990E6 /* ToolID.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5073E8C540FC1383827A536B /* ToolID.swift */; };
+		81F8EA58551438EF486ABD32 /* CLITools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35D4283B3C700AFA77F44291 /* CLITools.swift */; };
 		83ADAA8C4448835B6406C212 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2855B9E54E9542E6E321ECE /* HistoryView.swift */; };
 		83C58CA2D3C20DD278899569 /* DropTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A951680BEB77C5750A6DA28A /* DropTypes.swift */; };
 		87F54790512133CADBF582B3 /* MenuBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71BFDE70880DAA8FCF8E23B9 /* MenuBarController.swift */; };
@@ -175,6 +176,7 @@
 		32974F5188C2ADEB0507B3F2 /* JobCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JobCenter.swift; sourceTree = "<group>"; };
 		33232C90819E6E7F839D2CFC /* Pipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pipeline.swift; sourceTree = "<group>"; };
 		33D752FC2B42B27074D3681C /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
+		35D4283B3C700AFA77F44291 /* CLITools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLITools.swift; sourceTree = "<group>"; };
 		388BAF323CB391F4DC0B2C87 /* MediaEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaEngine.swift; sourceTree = "<group>"; };
 		3A551435E040AE409701631D /* OrganizePagesOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrganizePagesOptions.swift; sourceTree = "<group>"; };
 		3AAC4BA76A21EAF196E92389 /* SplitPDFEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitPDFEngine.swift; sourceTree = "<group>"; };
@@ -292,6 +294,7 @@
 			children = (
 				C4FE13BCD7CFAB0EF231AEEC /* CLI.swift */,
 				4C8713CC3A5925FA18DF9A88 /* CLIDrop.swift */,
+				35D4283B3C700AFA77F44291 /* CLITools.swift */,
 			);
 			path = CLI;
 			sourceTree = "<group>";
@@ -703,6 +706,7 @@
 				3EF76A180AA9C9CEA9C1819C /* BottomBar.swift in Sources */,
 				D2B20539A265C9024F6D761A /* CLI.swift in Sources */,
 				8AA692312F337B786785ABB2 /* CLIDrop.swift in Sources */,
+				81F8EA58551438EF486ABD32 /* CLITools.swift in Sources */,
 				3856B61F489D6C4718F7C1B9 /* Clipboard.swift in Sources */,
 				028E62E2965902B92612B440 /* ClipboardRules.swift in Sources */,
 				006275E62C2D0D18C7920BC4 /* ClipboardSettingsView.swift in Sources */,

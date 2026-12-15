@@ -182,6 +182,11 @@ struct ToolStoreBar<Options: View>: View {
             EmptyView()
         } actions: {
             ToolOptionsButton(summary: optionsSummary) { options }
+            if !store.isRunning, store.tool.shape == .perFile, store.pendingCount == 0, !store.items.isEmpty {
+                Button { store.resetAll() } label: { Label("Refaire", systemImage: "arrow.counterclockwise") }
+                    .buttonStyle(.glass)
+                    .help("Remet tous les fichiers à faire, par exemple après avoir changé les options")
+            }
             if !store.isRunning {
                 Button("Vider", role: .destructive) { store.clear() }
                     .buttonStyle(.glass)
