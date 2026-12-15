@@ -73,9 +73,36 @@ enum ToolOptionsCoding {
               let given = try JSONSerialization.jsonObject(with: json) as? [String: Any] else {
             return try JSONDecoder().decode(O.self, from: json)
         }
-        let merged = base.merging(given) { _, new in new }
+        let merged = base.merging(given) { old, new in coerce(new, like: old) }
         return try JSONDecoder().decode(O.self, from: JSONSerialization.data(withJSONObject: merged))
     }
+
+    /// A link or `--option pageRange=4` gives a number where the option is text, or text where it is a number:
+    /// the value takes the type of the default it replaces.
+    static func coerce(_ value: Any, like model: Any) -> Any {
+        switch (model, value) {
+        case let (m as [String: Any], v as [String: Any]):
+            return m.merging(v) { old, new in coerce(new, like: old) }
+        case let (_ as String, n as NSNumber) where !isBool(n):
+            return n.stringValue
+        case let (m as NSNumber, s as String):
+            let t = s.trimmingCharacters(in: .whitespaces)
+            if isBool(m) {
+                switch t.lowercased() {
+                case "true", "1", "oui", "yes": return true
+                case "false", "0", "non", "no": return false
+                default: return value
+                }
+            }
+            if let i = Int(t) { return i }
+            if let d = Double(t.replacingOccurrences(of: ",", with: ".")) { return d }
+            return value
+        default:
+            return value
+        }
+    }
+
+    private static func isBool(_ n: NSNumber) -> Bool { CFGetTypeID(n) == CFBooleanGetTypeID() }
 }
 
 /// Thrown by a runner for an input it leaves alone without failing (no speech in an audio file…): nothing is written,

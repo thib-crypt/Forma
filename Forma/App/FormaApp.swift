@@ -7,7 +7,9 @@ enum FormaMain {
     static func main() {
         let args = CommandLine.arguments
         if CLI.shouldHandle(args) {
-            exit(CLI.run(args))
+            let status = CLI.run(args)
+            OutputResolver.removeTempDirectories()
+            exit(status)
         }
         // Only one Forma app process at a time (several copies of Forma.app can be registered: /Applications and
         // the Xcode build folders). A second one hands what it was launched for to the first, then quits.
@@ -149,6 +151,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static func showHistory() { WindowRouter.shared.show(.history) }
     @MainActor static func showDrop() { WindowRouter.shared.show(.drop) }
     @MainActor static func showSettings() { WindowRouter.shared.showSettings() }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        OutputResolver.removeTempDirectories()
+    }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
