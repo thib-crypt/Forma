@@ -17,6 +17,9 @@ extension CLI {
         var origin: HistoryOrigin = .cli
         var options: [String: Any] = [:]
         var trims: [MediaTrim] = []
+        var mockup: URL?
+        var mockupScreen: MockupScreen?
+        var drawnPhoneOption: String?
         func value() -> String? { rest.isEmpty ? nil : rest.removeFirst() }
         func usageError(_ message: String) -> Int32 { fputs("\(message)\n\(mediaUsage(tool))\n", stderr); return 2 }
         let isSlideshow = tool == .slideshow
@@ -101,16 +104,38 @@ extension CLI {
                 }
             case "--mute" where isSlideshow: options["keepSound"] = false
             case "--device" where isSlideshow:
-                guard let v = value()?.lowercased(), let d = SlideshowDevice(rawValue: v == "iphone" ? "phone" : v) else {
-                    return usageError("--device attend none ou phone.")
+                guard let raw = value() else { return usageError("--device attend none, phone, pill, punch-hole ou le chemin d'une maquette.") }
+                switch raw.lowercased() {
+                case "none", "aucun": options["device"] = SlideshowDevice.none.rawValue
+                case "phone", "iphone", "telephone", "téléphone": options["device"] = SlideshowDevice.phone.rawValue
+                case "pill", "island":
+                    options["device"] = SlideshowDevice.phone.rawValue
+                    options["phoneStyle"] = SlideshowPhoneStyle.island.rawValue
+                case "punch-hole", "punchhole", "hole":
+                    options["device"] = SlideshowDevice.phone.rawValue
+                    options["phoneStyle"] = SlideshowPhoneStyle.punchHole.rawValue
+                default:
+                    // Anything else is the path of a mockup picture, as with --mockup.
+                    guard raw.contains("/") || raw.contains(".") else {
+                        return usageError("--device attend none, phone, pill, punch-hole ou le chemin d'une maquette.")
+                    }
+                    mockup = URL(fileURLWithPath: (raw as NSString).expandingTildeInPath)
                 }
-                options["device"] = d.rawValue
+            case "--mockup" where isSlideshow:
+                guard let v = value() else { return usageError("--mockup attend le chemin d'une image d'appareil (PNG dont l'écran est transparent ou uni).") }
+                mockup = URL(fileURLWithPath: (v as NSString).expandingTildeInPath)
+            case "--mockup-screen" where isSlideshow:
+                guard let v = value(), let screen = MockupScreen.parse(v) else {
+                    return usageError("--mockup-screen attend X,Y,L,H ou X,Y,L,H,R en pixels de la maquette, comme 60,58,1060,2300,120.")
+                }
+                mockupScreen = screen
             case "--finish" where isSlideshow:
                 guard let v = value()?.lowercased(), let f = SlideshowDeviceFinish(rawValue: v) else {
                     return usageError("--finish attend black, silver ou natural.")
                 }
                 options["deviceFinish"] = f.rawValue
                 if options["device"] == nil { options["device"] = SlideshowDevice.phone.rawValue }
+                drawnPhoneOption = a
             case "--camera" where isSlideshow:
                 guard let v = value()?.lowercased() else { return usageError("--camera attend pill ou hole.") }
                 switch v {
@@ -119,6 +144,7 @@ extension CLI {
                 default: return usageError("--camera attend pill ou hole.")
                 }
                 if options["device"] == nil { options["device"] = SlideshowDevice.phone.rawValue }
+                drawnPhoneOption = a
             case "--trim" where isSlideshow:
                 guard let v = value(), let t = MediaTrim.parse(v) else {
                     return usageError("--trim attend DÉBUT:FIN en secondes, comme 1.5:9 (au moins 0,1 s d'écart).")
@@ -133,6 +159,18 @@ extension CLI {
 
         if let missing = files.first(where: { !FileManager.default.fileExists(atPath: $0.path) }) {
             fputs("✗ Introuvable : \(missing.path)\n", stderr); return 4
+        }
+        if mockupScreen != nil, mockup == nil { return usageError("--mockup-screen va avec --mockup <image>.") }
+        if let mockup {
+            if let option = drawnPhoneOption {
+                return usageError("\(option) ne vaut que pour le téléphone dessiné : une maquette garde ses propres couleurs.")
+            }
+            guard FileManager.default.fileExists(atPath: mockup.path) else { fputs("✗ Maquette introuvable : \(mockup.path)\n", stderr); return 4 }
+            options["device"] = SlideshowDevice.mockup.rawValue
+            options["mockupPath"] = mockup.standardizedFileURL.path
+            if let s = mockupScreen {
+                options["mockupScreen"] = ["x": s.x, "y": s.y, "width": s.width, "height": s.height, "cornerRadius": s.cornerRadius]
+            }
         }
         files = Pipeline.expand(files)
         if let other = files.first(where: { !tool.takes($0) }) {
@@ -221,8 +259,11 @@ extension CLI {
             """
             forma slideshow <images et vidéos…> [--duration 3] [--resolution 720p|1080p|4k|match] [--aspect 16:9]
                 [--fit fit|fill] [--margin 0-40] [--corner-radius 0-50] [--background #RRGGBB] [--codec h264|hevc]
-                [--mute] [--trim DÉBUT:FIN]… [--device none|phone] [--finish black|silver|natural] [--camera pill|hole]
+                [--mute] [--trim DÉBUT:FIN]… [--device none|phone|pill|punch-hole] [--finish black|silver|natural]
+                [--camera pill|hole] [--mockup <image.png>] [--mockup-screen X,Y,L,H[,R]]
                 [--name <nom>] [-o <fichier|dossier>] [--overwrite] [--json]
+              --mockup : chaque image et vidéo s'affiche dans l'écran d'une maquette d'appareil (PNG dont l'écran est
+                transparent ou d'une seule couleur, trouvé tout seul). --mockup-screen règle l'écran à la main.
             """
         default: ""
         }

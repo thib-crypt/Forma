@@ -94,6 +94,7 @@ enum MediaTools {
             if items.count > SlideshowGeometry.maxItems { return "Au plus \(SlideshowGeometry.maxItems) images et vidéos par diaporama" }
             let clips = items.filter { $0.media != nil }.count
             if clips > SlideshowGeometry.maxClips { return "Au plus \(SlideshowGeometry.maxClips) vidéos par diaporama" }
+            if !items.isEmpty, let mockup = MockupInspector.shared.blocker(PreferencesStore.shared.prefs.tools.slideshow) { return mockup }
         default: return nil
         }
         return reading ? "Analyse des fichiers…" : nil

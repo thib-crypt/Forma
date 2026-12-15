@@ -213,6 +213,7 @@ struct SlideshowBar: View {
     let store: ToolStore
     @Environment(PreferencesStore.self) private var prefs
     @State private var hexDraft = ""
+    @State private var adjustingMockup = false
 
     private var options: SlideshowOptions { prefs.prefs.tools.slideshow }
 
@@ -304,31 +305,12 @@ struct SlideshowBar: View {
                         label("Coins")
                         percentSlider($prefs.prefs.tools.slideshow.cornerRadiusPercent, range: SlideshowGeometry.cornerRange)
                             .disabled(options.device != .none)
-                            .help(options.device != .none ? "L'écran du téléphone a ses propres coins." : "")
+                            .help(options.device == .phone ? "L'écran du téléphone a ses propres coins."
+                                  : options.device == .mockup ? "L'écran de la maquette a ses propres coins." : "")
                     }
                     GridRow {
                         label("Appareil")
-                        HStack(spacing: 8) {
-                            Picker("Appareil", selection: $prefs.prefs.tools.slideshow.device) {
-                                ForEach(SlideshowDevice.allCases) { Text($0.label).tag($0) }
-                            }
-                            .labelsHidden()
-                            .fixedSize()
-                            if options.device == .phone {
-                                Picker("Finition", selection: $prefs.prefs.tools.slideshow.deviceFinish) {
-                                    ForEach(SlideshowDeviceFinish.allCases) { Text($0.label).tag($0) }
-                                }
-                                .labelsHidden()
-                                .fixedSize()
-                                Picker("Caméra", selection: $prefs.prefs.tools.slideshow.phoneStyle) {
-                                    ForEach(SlideshowPhoneStyle.allCases) { Text($0.label).tag($0) }
-                                }
-                                .labelsHidden()
-                                .pickerStyle(.segmented)
-                                .fixedSize()
-                                .help("Forme de la caméra en haut de l'écran")
-                            }
-                        }
+                        SlideshowDeviceControls { adjustingMockup = true }
                     }
                     GridRow {
                         label("Fond")
@@ -355,6 +337,8 @@ struct SlideshowBar: View {
                 Toggle("Garder le son des vidéos", isOn: $prefs.prefs.tools.slideshow.keepSound)
                 Text(options.device == .phone
                      ? "Chaque image s'affiche sur l'écran d'un téléphone, couché pour une image en largeur. Ajuster montre toute l'image (bandes noires sur l'écran) ; Remplir la recadre pour couvrir l'écran."
+                     : options.device == .mockup
+                     ? "Chaque image et vidéo s'affiche dans l'écran de la maquette, qui est posée par-dessus. Ajuster montre toute l'image (bandes noires) ; Remplir couvre l'écran. La marge s'applique à la maquette."
                      : "Ajuster montre toute l'image sur le fond ; Remplir la recadre pour couvrir le cadre. Une marge de 10 % laisse l'image à 80 % du cadre. Les coins se mesurent sur le petit côté de chaque image (50 % : une pilule).")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 ToolOptionField(label: "Nom du film",
@@ -372,6 +356,8 @@ struct SlideshowBar: View {
             }
             .onDisappear(perform: commitHex)
         }
+        .sheet(isPresented: $adjustingMockup) { MockupScreenSheet() }
+        .task(id: MockupInspector.key(options)) { MockupInspector.shared.refresh(options) }
     }
 
     private func label(_ text: String) -> some View {

@@ -277,9 +277,12 @@ enum MediaAssembly {
         var device: SlideshowDevice = .none
         var finish: SlideshowDeviceFinish = .black
         var phoneStyle: SlideshowPhoneStyle = .island
+        /// The mockup picture when `device` is `.mockup`, already read and with its screen found.
+        var mockup: DeviceMockup?
 
         func layout(_ media: CGSize) -> SlideshowLayout {
-            SlideshowGeometry.layout(media: media, canvas: canvas, fit: fit, marginPercent: marginPercent, cornerPercent: cornerPercent, device: device)
+            SlideshowGeometry.layout(media: media, canvas: canvas, fit: fit, marginPercent: marginPercent, cornerPercent: cornerPercent,
+                                     device: device, mockup: mockup?.geometry)
         }
 
         var look: StillRenderer.Look {
@@ -297,7 +300,14 @@ enum MediaAssembly {
         let work = try WorkFolder()
         defer { work.remove() }
         let canvas = s.canvas
-        let look = s.look
+        var look = s.look
+        if s.device == .mockup, let mockup = s.mockup {
+            // The mockup sits at the same place for every picture: drawn once on the frame.
+            guard let body = s.layout(CGSize(width: 16, height: 9)).body, let placed = mockup.placed(canvas: canvas, body: body) else {
+                throw ToolError("Impossible de préparer la maquette « \(mockup.url.lastPathComponent) ».")
+            }
+            look.mockup = placed
+        }
 
         // 1. Stills, drawn in parallel (about 15 % of the work).
         let stills = items.indices.filter { !items[$0].isVideo }
@@ -539,6 +549,8 @@ enum StillRenderer {
         var background: (r: Int, g: Int, b: Int)
         var finish: (r: Int, g: Int, b: Int)
         var phoneStyle: SlideshowPhoneStyle
+        /// A mockup picture, drawn on the frame (layouts with `mockup`).
+        var mockup: PlacedMockup?
     }
 
     /// The image at its place, then the overlay on top, as a JPEG.
@@ -552,13 +564,29 @@ enum StillRenderer {
         guard let image = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary),
               let ctx = context(canvas) else { return false }
         let visible = flip(SlideshowRect(x: p.x, y: p.y, w: p.visibleW, h: p.visibleH), canvas)
-        ctx.saveGState()
+        let full = CGRect(origin: .zero, size: canvas)
+        let mockup = layout.mockup ? look.mockup : nil
+        if let mockup {
+            // Background, black screen, the picture inside the screen's shape, then the mockup on top.
+            ctx.setFillColor(color(look.background))
+            ctx.fill(full)
+            ctx.saveGState()
+            ctx.clip(to: full, mask: mockup.clip)
+            ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+            ctx.fill(full)
+        } else {
+            ctx.saveGState()
+        }
         ctx.clip(to: visible)
         ctx.interpolationQuality = .high
         ctx.draw(image, in: CGRect(x: visible.midX - Double(p.scaleW) / 2, y: visible.midY - Double(p.scaleH) / 2,
                                    width: Double(p.scaleW), height: Double(p.scaleH)))
         ctx.restoreGState()
-        drawOverlay(ctx, layout: layout, canvas: canvas, look: look)
+        if let mockup {
+            ctx.draw(mockup.layer, in: full)
+        } else {
+            drawOverlay(ctx, layout: layout, canvas: canvas, look: look)
+        }
         guard let frame = ctx.makeImage(),
               let dest = CGImageDestinationCreateWithURL(out as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return false }
         CGImageDestinationAddImage(dest, frame, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary)
@@ -569,7 +597,23 @@ enum StillRenderer {
     /// the device.
     static func overlay(layout: SlideshowLayout, canvas: CGSize, look: Look, to out: URL) -> Bool {
         guard let ctx = context(canvas) else { return false }
-        drawOverlay(ctx, layout: layout, canvas: canvas, look: look)
+        if layout.mockup, let mockup = look.mockup {
+            // Background, black screen with a hole where the clip shows, then the mockup on top.
+            let full = CGRect(origin: .zero, size: canvas)
+            let p = layout.picture
+            ctx.setFillColor(color(look.background))
+            ctx.fill(full)
+            ctx.saveGState()
+            ctx.clip(to: full, mask: mockup.clip)
+            ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+            ctx.fill(full)
+            ctx.setBlendMode(.clear)
+            ctx.fill(flip(SlideshowRect(x: p.x, y: p.y, w: p.visibleW, h: p.visibleH), canvas))
+            ctx.restoreGState()
+            ctx.draw(mockup.layer, in: full)
+        } else {
+            drawOverlay(ctx, layout: layout, canvas: canvas, look: look)
+        }
         guard let image = ctx.makeImage(),
               let dest = CGImageDestinationCreateWithURL(out as CFURL, UTType.png.identifier as CFString, 1, nil) else { return false }
         CGImageDestinationAddImage(dest, image, nil)

@@ -676,9 +676,11 @@ enum CLI {
                       [--fit fit|fill] [--margin 0-40] [--corner-radius 0-50] [--background #RRGGBB]
                       [--codec h264|hevc] [--mute] [--trim DÉBUT:FIN]… [--device none|phone]
                       [--finish black|silver|natural] [--camera pill|hole] [--name <nom>] [-o <fichier|dossier>]
+                      [--mockup <image.png>] [--mockup-screen X,Y,L,H[,R]]
                                un film MP4 à 30 im/s : « <premier> (diaporama).mp4 ». Sans --aspect, 16:9 tourné
                                dans le sens de la plupart des fichiers ; --trim une fois vaut pour toutes les vidéos ;
-                               --device phone montre chaque image sur l'écran d'un téléphone dessiné.
+                               --device phone montre chaque image sur l'écran d'un téléphone dessiné, --mockup dans
+                               l'écran d'une maquette (PNG dont l'écran est transparent ou uni, trouvé tout seul).
       Ces commandes acceptent aussi --overwrite, --json et --quiet. Il faut FFmpeg (brew install ffmpeg).
     OUTILS IMAGE
       forma crop <images|pdf…> [--top N] [--bottom N] [--left N] [--right N] [--auto-trim] [--fuzz 0-50]
