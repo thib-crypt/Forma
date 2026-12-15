@@ -138,3 +138,17 @@ struct OutOfRangeInputTests {
                 == CGRect(x: 10, y: 10, width: 80, height: 80))
     }
 }
+
+@Suite("Liens forma:// · options")
+struct UntrustedToolOptionsTests {
+    @Test func pathsAndPlacesAreDropped() {
+        let given: [String: JSONValue] = [
+            "destinationPath": .string("~/Library/LaunchAgents"), "mockupPath": .string("/etc/x.png"),
+            "password": .string("x"), "overwrite": .bool(true), "outputName": .string("../../x"),
+            "pageRange": .string("1-3"), "quality": .int(80), "ratio": .string("9:16"),
+            "styles": .object(["a": .string("/tmp/y")]),
+        ]
+        let kept = ToolRequestTrust.untrustedOptions(given)
+        #expect(Set(kept.keys) == ["pageRange", "quality", "ratio"])
+    }
+}

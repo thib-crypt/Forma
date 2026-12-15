@@ -59,3 +59,27 @@ extension ExternalRequest {
         if let v = items.first(where: { $0.name == "reveal" })?.value { reveal = JSONValue(parsing: v) == .bool(true) }
     }
 }
+
+/// What a public `forma://` link (which any web page can open) may pass to a tool.
+enum ToolRequestTrust {
+    /// Options of a public `forma://` link: never a place to write or read (`destinationPath`, `mockupPath`…), a
+    /// password, or a path given as a value; the saved options are used for those.
+    static func untrustedOptions(_ options: [String: JSONValue]) -> [String: JSONValue] {
+        let refused = ["path", "folder", "directory", "destination", "output", "overwrite", "replace", "delete", "trash",
+                       "password"]
+        func looksLikePath(_ v: JSONValue) -> Bool {
+            switch v {
+            case .string(let s):
+                let t = s.trimmingCharacters(in: .whitespaces)
+                return t.hasPrefix("/") || t.hasPrefix("~") || t.hasPrefix("file:") || t.contains("../")
+            case .array(let a): return a.contains(where: looksLikePath)
+            case .object(let o): return o.values.contains(where: looksLikePath)
+            default: return false
+            }
+        }
+        return options.filter { key, value in
+            let k = key.lowercased()
+            return !refused.contains(where: k.contains) && !looksLikePath(value)
+        }
+    }
+}
