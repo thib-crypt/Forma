@@ -40,6 +40,10 @@ enum ToolRunners {
         case .splitPDF: AnyToolRunner(SplitPDFRunner())
         case .organizePages: AnyToolRunner(OrganizePagesRunner())
         case .imagesToPDF: AnyToolRunner(ImagesToPDFRunner())
+        case .combineVideos: AnyToolRunner(CombineVideosRunner())
+        case .slideshow: AnyToolRunner(SlideshowRunner())
+        case .mergeAudio: AnyToolRunner(MergeAudioRunner())
+        case .splitChapters: AnyToolRunner(SplitChaptersRunner())
         default: nil
         }
     }

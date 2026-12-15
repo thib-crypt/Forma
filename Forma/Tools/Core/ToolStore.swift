@@ -18,6 +18,10 @@ final class ToolItem: Identifiable {
     var pixelSize: CGSize?
     /// Why the tool will refuse this file (locked PDF, unreadable image…). The run waits until it is removed.
     var problem: String?
+    /// Audio and video: what ffprobe read (streams, length, chapters) once read.
+    var media: MediaInfo?
+    /// Diaporama: the part of a video to show (nil = all of it).
+    var trim: MediaTrim?
     var outputs: [URL] = []
     var historyID: UUID?
 
@@ -129,6 +133,7 @@ final class ToolStore {
     /// Reads what the rows show (thumbnail, pages or pixel size) and what would make the tool refuse the file.
     private func inspect(_ item: ToolItem) {
         loadThumbnail(item)
+        if MediaTools.handles(tool) { MediaTools.inspect(item, tool: tool); return }
         let url = item.url, isPDF = tool.takesPDFOnly
         Task.detached(priority: .userInitiated) {
             if isPDF {
@@ -228,6 +233,7 @@ final class ToolStore {
         case .organizePages:
             if source?.pageCount == nil { return "Lecture du PDF…" }
             if pages.isEmpty { return "Gardez au moins une page" }
+        case .combineVideos, .slideshow, .mergeAudio, .splitChapters: return MediaTools.blocker(self)
         default: break
         }
         return nil
@@ -331,7 +337,8 @@ final class ToolStore {
         } else {
             failed = false
             let total = made.reduce(Int64(0)) { $0 + $1.fileSize }
-            var parts = [made.count == 1 ? "« \(made[0].lastPathComponent) » créé" : "\(made.count) PDF créés",
+            var parts = [made.count == 1 ? "« \(made[0].lastPathComponent) » créé"
+                         : "\(made.count) \(MediaTools.handles(tool) ? "fichiers" : "PDF") créés",
                          total.formattedBytes, AppModel.format(elapsed)]
             if failures > 0 { parts.append("\(failures) échec\(failures > 1 ? "s" : "")") }
             let left = items.filter { $0.status == .cancelled }.count
@@ -363,6 +370,7 @@ final class ToolStore {
             var o = t.imagesToPDF
             o.password = password
             return try? enc.encode(o)
+        case .combineVideos, .slideshow, .mergeAudio, .splitChapters: return MediaTools.options(for: self)
         default: return nil
         }
     }

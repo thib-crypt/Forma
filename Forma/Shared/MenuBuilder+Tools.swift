@@ -16,5 +16,10 @@ extension MenuBuilder {
 
 extension ToolID {
     /// Files a selection needs for the tool to make sense in the Finder menu (combining one PDF does nothing).
-    var minimumMenuInputs: Int { self == .combinePDFs ? 2 : 1 }
+    var minimumMenuInputs: Int {
+        switch self {
+        case .combinePDFs, .combineVideos, .mergeAudio, .slideshow: 2
+        default: 1
+        }
+    }
 }

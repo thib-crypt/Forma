@@ -179,6 +179,7 @@ enum ToolID: String, CaseIterable, Codable, Identifiable, Sendable {
         switch self {
         case .convert, .compress, .upscale: processMode.map(ToolEngine.pipeline)
         case .combinePDFs, .splitPDF, .organizePages, .imagesToPDF: .runner
+        case .combineVideos, .slideshow, .mergeAudio, .splitChapters: .runner
         default: nil
         }
     }

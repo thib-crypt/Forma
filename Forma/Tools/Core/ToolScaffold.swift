@@ -54,6 +54,10 @@ struct ToolDropZone: View {
         case .splitPDF: "Extrayez des plages de pages, ou un PDF par page. L'original ne change pas."
         case .organizePages: "Réordonnez, pivotez ou supprimez des pages, puis enregistrez un nouveau PDF."
         case .imagesToPDF: "Une page par image, dans l'ordre de la liste, avec un mot de passe si besoin."
+        case .combineVideos: "Une seule vidéo, dans l'ordre de la liste. Sans perte quand les clips se ressemblent."
+        case .slideshow: "Un film MP4 : chaque image reste quelques secondes, chaque vidéo joue sa durée."
+        case .mergeAudio: "Un seul fichier, dans l'ordre de la liste, avec un chapitre par fichier si vous voulez."
+        case .splitChapters: "Un fichier par chapitre, nommé et numéroté, à côté du livre audio."
         default: ""
         }
     }
