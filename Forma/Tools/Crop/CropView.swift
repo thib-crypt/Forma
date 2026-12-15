@@ -43,7 +43,8 @@ final class CropAnalysis: @unchecked Sendable {
             let edges = isPDF ? CropEdges(top: CropGeometry.points(mm: o.edges.top), bottom: CropGeometry.points(mm: o.edges.bottom),
                                           left: CropGeometry.points(mm: o.edges.left), right: CropGeometry.points(mm: o.edges.right))
                               : o.edges
-            let trimmed = o.autoTrim ? trimRect(url, picture, fuzz: o.clampedFuzz, isPDF: isPDF).map { scaled($0, 1 / scale) } : nil
+            let trimmed = o.autoTrim ? trimRect(url, picture, fuzz: o.clampedFuzz, isPDF: isPDF, pixelsPerUnit: scale)
+                .map { scaled($0, 1 / scale) } : nil
             kept = CropGeometry.marginsCrop(size, edges: edges, trimmed: trimmed)
         }
         let normalized = kept.map { k in
@@ -84,7 +85,7 @@ final class CropAnalysis: @unchecked Sendable {
     }
 
     /// Trim box in picture pixels. For a PDF, the ink of the picture itself (white paper): close enough for a preview.
-    private func trimRect(_ url: URL, _ picture: CGImage, fuzz: Int, isPDF: Bool) -> CGRect? {
+    private func trimRect(_ url: URL, _ picture: CGImage, fuzz: Int, isPDF: Bool, pixelsPerUnit: CGFloat) -> CGRect? {
         let key = "\(url.path)|\(fuzz)"
         if let t = lock.withLock({ trims[key] }) { return t }
         var box: CGRect?
@@ -96,7 +97,8 @@ final class CropAnalysis: @unchecked Sendable {
                     gray[i] = UInt8((r * 299 + g * 587 + b * 114) / 1000)
                 }
                 box = EdgeDetection.inkBox(gray: gray, width: bmp.width, height: bmp.height, fuzz: fuzz)
-                    .map { $0.insetBy(dx: -Cropper.inkPadding * CGFloat(bmp.width) / 612, dy: -Cropper.inkPadding * CGFloat(bmp.width) / 612) }
+                    .map { $0.insetBy(dx: -Cropper.inkPadding * pixelsPerUnit, dy: -Cropper.inkPadding * pixelsPerUnit) }
+                    .map { $0.intersection(CGRect(x: 0, y: 0, width: bmp.width, height: bmp.height)) }
             } else {
                 box = EdgeDetection.contentBox(rgba: bmp.pixels, width: bmp.width, height: bmp.height, fuzz: fuzz)
             }

@@ -4,17 +4,19 @@ import CoreVideo
 import CoreMedia
 import VideoToolbox
 
-/// AI super-resolution ×2 built on Apple's on-device model (VideoToolbox `VTFrameProcessor`, Neural Engine + GPU).
+/// AI super-resolution ×2 or ×4 built on Apple's on-device model (VideoToolbox `VTFrameProcessor`, Neural Engine + GPU).
 ///
 /// The system model only runs at ×4 on Apple silicon and accepts at most 1920 px per side, so the image is
-/// processed in overlapping tiles at ×4, each tile is reduced to ×2 with a Lanczos filter (supersampling: sharper
-/// and cleaner than a native ×2), and only the centre of every tile is kept so no seam is visible.
+/// processed in overlapping tiles at ×4 and only the centre of every tile is kept so no seam is visible. ×4 keeps the
+/// model's output as it is; ×2 reduces each tile with a Lanczos filter (supersampling: sharper and cleaner than a
+/// native ×2).
 enum Upscaler {
     static let modelScale = 4
     /// Model limit is 1920 px per side; smaller tiles on Macs with little memory (output tile is 16× larger, half-float).
     static let tileSide = ProcessInfo.processInfo.physicalMemory >= 15 << 30 ? 1920 : 1280
     static let margin = 32              // input px of context discarded on each inner tile edge
-    static let maxInputPixels = 50_000_000
+    /// Largest input at ×2 (×4: `UpscaleFactor.x4.maxInputPixels`).
+    static let maxInputPixels = UpscaleFactor.x2.maxInputPixels
 
     enum ModelState: Equatable { case unsupported, needsDownload, downloading(Double), ready }
 
@@ -63,18 +65,24 @@ enum Upscaler {
 
     /// Returns the image enlarged ×2. Falls back to Lanczos when the AI model is unavailable.
     static func upscale2x(_ image: CGImage, progress: (@Sendable (Double) -> Void)? = nil) async throws -> (image: CGImage, ai: Bool) {
-        guard image.width * image.height <= maxInputPixels else {
-            throw ToolError("Image trop grande pour l'agrandissement (max. 50 Mpx).")
+        try await upscale(image, factor: .x2, progress: progress)
+    }
+
+    /// Returns the image enlarged ×2 or ×4. Falls back to Lanczos when the AI model is unavailable.
+    static func upscale(_ image: CGImage, factor: UpscaleFactor,
+                        progress: (@Sendable (Double) -> Void)? = nil) async throws -> (image: CGImage, ai: Bool) {
+        guard image.width * image.height <= factor.maxInputPixels else {
+            throw ToolError("Image trop grande pour l'agrandissement \(factor.label) (max. \(factor.maxInputLabel)).")
         }
         if isSupported {
             if modelState != .ready { try await prepareModel() }
             let result: Result<CGImage, Error> = await limiter.run {
-                do { return .success(try await aiUpscale(image, progress: progress)) }
+                do { return .success(try await aiUpscale(image, factor: factor.rawValue, progress: progress)) }
                 catch { return .failure(error) }
             }
             return (try result.get(), true)
         }
-        return (try lanczos2x(image), false)
+        return (try lanczos(image, factor: factor.rawValue), false)
     }
 
     // MARK: - AI path
@@ -82,7 +90,7 @@ enum Upscaler {
     private static let ciContext = CIContext(options: [.cacheIntermediates: false, .useSoftwareRenderer: false,
                                                        .workingFormat: CIFormat.RGBAh])
 
-    private static func aiUpscale(_ image: CGImage, progress: (@Sendable (Double) -> Void)?) async throws -> CGImage {
+    private static func aiUpscale(_ image: CGImage, factor k: Int, progress: (@Sendable (Double) -> Void)?) async throws -> CGImage {
         let W = image.width, H = image.height
         let space = workingSpace(for: image)
         let hasAlpha = ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
@@ -101,8 +109,8 @@ enum Upscaler {
         let opaque = (hasAlpha ? source.unpremultiplyingAlpha().settingAlphaOne(in: source.extent) : source)
             .clampedToExtent()
 
-        // Output bitmap at ×2.
-        let OW = W * 2, OH = H * 2
+        // Output bitmap at ×k.
+        let OW = W * k, OH = H * k
         let wide = image.bitsPerComponent > 8
         var info = hasAlpha ? CGImageAlphaInfo.premultipliedLast.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue
         if wide { info |= CGBitmapInfo.byteOrder16Little.rawValue }
@@ -131,17 +139,20 @@ enum Upscaler {
                 }
                 try await runModel(processor, src: src, dst: dst)
 
-                // 2. ×4 → ×2 with Lanczos, keep only the tile core.
+                // 2. ×4 as is, or ×4 → ×2 with Lanczos; keep only the tile core.
                 try autoreleasepool {
-                    let up = CIImage(cvPixelBuffer: dst, options: [.colorSpace: space])
-                        .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: 0.5, kCIInputAspectRatioKey: 1.0])
-                    let core = CGRect(x: (tx.keep.lowerBound - tx.origin) * 2, y: (ty.keep.lowerBound - ty.origin) * 2,
-                                      width: tx.keep.count * 2, height: ty.keep.count * 2)
+                    var up = CIImage(cvPixelBuffer: dst, options: [.colorSpace: space])
+                    if k != modelScale {
+                        up = up.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: Double(k) / Double(modelScale),
+                                                                                      kCIInputAspectRatioKey: 1.0])
+                    }
+                    let core = CGRect(x: (tx.keep.lowerBound - tx.origin) * k, y: (ty.keep.lowerBound - ty.origin) * k,
+                                      width: tx.keep.count * k, height: ty.keep.count * k)
                     guard let piece = ciContext.createCGImage(up, from: core, format: wide ? .RGBA16 : .RGBA8, colorSpace: space) else {
                         throw ToolError("Le rendu d'une tuile a échoué.")
                     }
-                    out.draw(piece, in: CGRect(x: tx.keep.lowerBound * 2, y: ty.keep.lowerBound * 2,
-                                               width: tx.keep.count * 2, height: ty.keep.count * 2))
+                    out.draw(piece, in: CGRect(x: tx.keep.lowerBound * k, y: ty.keep.lowerBound * k,
+                                               width: tx.keep.count * k, height: ty.keep.count * k))
                 }
                 done += 1
                 progress?(done / total)
@@ -150,7 +161,7 @@ enum Upscaler {
 
         // Alpha: enlarged separately with Lanczos, then applied to the AI colour.
         if hasAlpha, let rgb = out.makeImage() {
-            let alpha = source.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: 2.0, kCIInputAspectRatioKey: 1.0])
+            let alpha = source.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: Double(k), kCIInputAspectRatioKey: 1.0])
                 .cropped(to: CGRect(x: 0, y: 0, width: OW, height: OH))
             let combined = CIImage(cgImage: rgb, options: [.colorSpace: space])
                 .applyingFilter("CIBlendWithAlphaMask", parameters: [kCIInputBackgroundImageKey: CIImage.empty(),
@@ -223,12 +234,15 @@ enum Upscaler {
     }
 
     /// Non-AI fallback (Intel Macs): Lanczos ×2 + light unsharp mask.
-    static func lanczos2x(_ image: CGImage) throws -> CGImage {
+    static func lanczos2x(_ image: CGImage) throws -> CGImage { try lanczos(image, factor: 2) }
+
+    /// Non-AI fallback: Lanczos ×`factor` + light unsharp mask.
+    static func lanczos(_ image: CGImage, factor: Int) throws -> CGImage {
         let space = workingSpace(for: image)
         let ci = CIImage(cgImage: image, options: [.colorSpace: space])
-            .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: 2.0, kCIInputAspectRatioKey: 1.0])
+            .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: Double(factor), kCIInputAspectRatioKey: 1.0])
             .applyingFilter("CIUnsharpMask", parameters: [kCIInputRadiusKey: 1.2, kCIInputIntensityKey: 0.35])
-        let rect = CGRect(x: 0, y: 0, width: image.width * 2, height: image.height * 2)
+        let rect = CGRect(x: 0, y: 0, width: image.width * factor, height: image.height * factor)
         guard let out = ciContext.createCGImage(ci.cropped(to: rect), from: rect,
                                                 format: image.bitsPerComponent > 8 ? .RGBA16 : .RGBA8, colorSpace: space) else {
             throw ToolError("L'agrandissement a échoué.")

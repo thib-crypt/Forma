@@ -55,8 +55,9 @@ enum Pipeline {
             produced = try await OfficeEngine.process(job, progress: progress)
         case .image, .document:
             guard format.kind == .image else { throw ToolError("Une image ne peut pas être convertie en \(format.name).") }
-            let job = ImageEngine.Job(input: input, inputClass: cls, format: format, settings: snapshot.image,
+            var job = ImageEngine.Job(input: input, inputClass: cls, format: format, settings: snapshot.image,
                                       mode: mode, compress: compress, near: near)
+            job.upscaleFactor = UpscaleFactor(scale: snapshot.upscaleFactor).rawValue
             produced = try await ImageEngine.process(job, progress: progress)
         case .video, .audio:
             if kind == .audio && format.kind != .audio { throw ToolError("Un fichier audio ne peut être converti qu'en format audio.") }
@@ -97,7 +98,8 @@ enum Pipeline {
         } else {
             for p in produced {
                 guard let dest = try OutputResolver.destination(for: input, format: format, mode: mode, settings: snapshot.output,
-                                                                 index: index, suffix: p.suffix, overrideFolder: outputFolder) else {
+                                                                 index: index, suffix: p.suffix, overrideFolder: outputFolder,
+                                                                 upscaleFactor: UpscaleFactor(scale: snapshot.upscaleFactor).rawValue) else {
                     try? fm.removeItem(at: p.url)
                     continue
                 }
@@ -119,7 +121,7 @@ enum Pipeline {
         }
         let total = finals.reduce(Int64(0)) { $0 + $1.fileSize }
         let note: String? = finals.count > 1 ? "\(finals.count) pages"
-            : produced.first?.aiUpscaled == false ? "Agrandi sans IA (Lanczos)"
+            : produced.first?.aiUpscaled == false ? "Agrandi \(UpscaleFactor(scale: snapshot.upscaleFactor).label) sans IA (Lanczos)"
             : companions.first.map { "Images dans « \($0.lastPathComponent) »" }
         let entry = HistoryEntry(id: UUID(), date: Date(), tool: ToolID(mode), origin: origin, batch: batch, input: input,
                                  inputSize: originalSize, outputs: (finals + companions).map { HistoryOutput(path: $0.path, size: $0.fileSize) },

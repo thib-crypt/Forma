@@ -426,6 +426,9 @@ struct ProcessingSnapshot: Codable, Equatable, Sendable {
     var compressWhileConverting = false
     var compressAfterConverting = false
     var upscaleTarget = "SAME"          // "SAME" keeps the original format when it can be written losslessly enough
+    /// Agrandir: 2 or 4. Nil (older snapshots, recipes, Finder, Services, watched folders) means ×2; the window's tool
+    /// and the CLI set it from `ToolPreferences.upscaleFactor`.
+    var upscaleFactor: Int? = nil
     /// Optional on disk so snapshots saved by older versions (scheduled jobs) still decode.
     var documentTarget: String? = nil
     var officeTarget: String {

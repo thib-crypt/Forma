@@ -34,7 +34,7 @@ final class UpscaleModelStatus {
     }
 }
 
-/// Bottom-bar controls in "Agrandir" mode: fixed ×2 badge + output format.
+/// Bottom-bar controls in "Agrandir" mode: ×2 / ×4 factor + output format.
 struct UpscaleControls: View {
     @Environment(PreferencesStore.self) private var store
     @State private var status = UpscaleModelStatus.shared
@@ -42,11 +42,15 @@ struct UpscaleControls: View {
     var body: some View {
         @Bindable var store = store
         HStack(spacing: 8) {
-            Label("×2 IA", systemImage: "sparkles")
-                .font(.system(size: 12, weight: .semibold))
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .glassEffect(.regular.tint(.accentColor.opacity(0.25)), in: .capsule)
-                .help(status.label)
+            Picker("Facteur", selection: Binding(get: { UpscaleFactor(scale: store.prefs.tools.upscaleFactor) },
+                                                 set: { store.prefs.tools.upscaleFactor = $0.rawValue })) {
+                ForEach(UpscaleFactor.allCases) { f in Text(f.label).tag(f) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .help("\(status.label)\n×2 : images jusqu'à 50 Mpx. ×4 : jusqu'à 12 Mpx, 16 fois plus de pixels.")
+            Image(systemName: "sparkles").foregroundStyle(.tint).help(status.label)
             PresetMenu(symbol: "photo", title: Self.title(store.prefs.processing.upscaleTarget)) {
                 Picker("Format de sortie", selection: $store.prefs.processing.upscaleTarget) {
                     ForEach(ProcessingSnapshot.upscaleChoices, id: \.self) { Text(Self.title($0, long: true)).tag($0) }

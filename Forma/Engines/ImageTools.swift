@@ -156,6 +156,10 @@ enum Cropper {
 
     /// Crops one image into `output` (format from its extension). Animated GIF and PNG keep every frame.
     static func cropImage(_ input: URL, options o: CropOptions, to output: URL) throws -> Outcome {
+        try autoreleasepool { try cropImageNow(input, options: o, to: output) }
+    }
+
+    private static func cropImageNow(_ input: URL, options o: CropOptions, to output: URL) throws -> Outcome {
         let loaded = try ImageToolIO.load(input)
         let image = loaded.image
         let size = CGSize(width: image.width, height: image.height)
@@ -205,6 +209,11 @@ enum Cropper {
     /// Crops every page of a PDF by changing its crop box only: text, links and bookmarks stay.
     static func cropPDF(_ input: URL, options o: CropOptions, to output: URL, progress: (Double) -> Void = { _ in },
                         shouldStop: () -> Bool = { false }) throws -> Outcome {
+        try autoreleasepool { try cropPDFNow(input, options: o, to: output, progress: progress, shouldStop: shouldStop) }
+    }
+
+    private static func cropPDFNow(_ input: URL, options o: CropOptions, to output: URL, progress: (Double) -> Void,
+                                   shouldStop: () -> Bool) throws -> Outcome {
         guard let doc = PDFDocument(url: input) else { throw ImageToolError.unreadable(input.lastPathComponent) }
         if doc.isLocked { throw ImageToolError.locked(input.lastPathComponent) }
         guard doc.pageCount > 0 else { throw ToolError("« \(input.lastPathComponent) » n'a aucune page.") }

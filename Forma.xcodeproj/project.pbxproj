@@ -57,6 +57,7 @@
 		5CFF4E1F7ADF9B341415B33B /* FormatPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D639EC8388751920AE6C1A83 /* FormatPicker.swift */; };
 		60DC6B55937159FC52CFBD91 /* ExternalRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3D37259A3BF595C35111EEA /* ExternalRequest.swift */; };
 		6157112E413718C34D00BA37 /* Services.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40B7741A7A02574793B7425 /* Services.swift */; };
+		627418028DD1A4E4FC659A23 /* UpscaleFactorChoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B7965F0BDA75D2B430DC272 /* UpscaleFactorChoice.swift */; };
 		650DDB7FED47A2E539F7B4AB /* ImageToolTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D570675435BD59ECA4D32FB /* ImageToolTypes.swift */; };
 		65F28ECD5F4498BF2C06CB20 /* DocumentEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E17785C05FAFCA9736B3323 /* DocumentEngine.swift */; };
 		69CEC65E1FF451862306EAB2 /* ToolID.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5073E8C540FC1383827A536B /* ToolID.swift */; };
@@ -224,6 +225,7 @@
 		5073E8C540FC1383827A536B /* ToolID.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolID.swift; sourceTree = "<group>"; };
 		52AFB9541834F5E67BCF3750 /* ClipboardRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardRules.swift; sourceTree = "<group>"; };
 		57A5D7800258AC27B9ED8595 /* Drop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Drop.swift; sourceTree = "<group>"; };
+		5B7965F0BDA75D2B430DC272 /* UpscaleFactorChoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpscaleFactorChoice.swift; sourceTree = "<group>"; };
 		5D570675435BD59ECA4D32FB /* ImageToolTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageToolTypes.swift; sourceTree = "<group>"; };
 		6246784DFF019E7619D33617 /* PreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewView.swift; sourceTree = "<group>"; };
 		6440F692F2D66C0160DBA7D9 /* UpscaleViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpscaleViews.swift; sourceTree = "<group>"; };
@@ -604,6 +606,7 @@
 			isa = PBXGroup;
 			children = (
 				7B95842B20C472272AE86999 /* Intents.swift */,
+				5B7965F0BDA75D2B430DC272 /* UpscaleFactorChoice.swift */,
 			);
 			path = Intents;
 			sourceTree = "<group>";
@@ -659,6 +662,7 @@
 				E4BA11537780711623CF3F72 /* Resources */,
 				C8AE498C5F7E8AC8DC20F5FB /* Frameworks */,
 				DD513CF023FA290F83B4FB93 /* Embed Foundation Extensions */,
+				A80BD205D5989EF95E66848A /* Embed vtracer helper */,
 			);
 			buildRules = (
 			);
@@ -771,6 +775,28 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		A80BD205D5989EF95E66848A /* Embed vtracer helper */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Embed vtracer helper";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "SRC=\"$SRCROOT/Vendor/bin/vtracer\"\nDEST=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers\"\nif [ ! -x \"$SRC\" ]; then\n  echo \"warning: Vendor/bin/vtracer absent : Vectoriser sera indisponible (lancez scripts/build-vtracer.sh).\"\n  rm -f \"$DEST/vtracer\"\n  exit 0\nfi\nmkdir -p \"$DEST\"\nditto \"$SRC\" \"$DEST/vtracer\"\nif [ -n \"${EXPANDED_CODE_SIGN_IDENTITY:-}\" ] && [ \"$EXPANDED_CODE_SIGN_IDENTITY\" != \"-\" ]; then\n  RUNTIME=\"\"\n  [ \"$ENABLE_HARDENED_RUNTIME\" = \"YES\" ] && RUNTIME=\"--options runtime\"\n  /usr/bin/codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" $OTHER_CODE_SIGN_FLAGS $RUNTIME \"$DEST/vtracer\"\nelse\n  /usr/bin/codesign --force --sign - \"$DEST/vtracer\"\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		BF6C603B60A79671C1FC3047 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -882,6 +908,7 @@
 				7D64D5D220B1B12F53865EA6 /* ToolStore.swift in Sources */,
 				1E902E332E32617D8A7F638F /* Tools.swift in Sources */,
 				1D36B02FE114D26C7BDF26DC /* Updater.swift in Sources */,
+				627418028DD1A4E4FC659A23 /* UpscaleFactorChoice.swift in Sources */,
 				D77E8D4EE145F7F3D117F65E /* UpscaleViews.swift in Sources */,
 				F937CA317265E62AEC45049F /* Upscaler.swift in Sources */,
 				29579C8C1613E54DA0104D0F /* VectorizeEngine.swift in Sources */,

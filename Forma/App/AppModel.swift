@@ -226,7 +226,13 @@ final class AppModel {
         isPaused = false
         runningMode = m
         lastBatchSummary = nil
-        let snap = snapshot ?? prefs.processing
+        // Agrandir in the window uses the tool's factor (×4 by default); recipes and scheduled jobs bring their own
+        // snapshot, whose factor stays ×2 unless it says otherwise.
+        let snap: ProcessingSnapshot = {
+            var s = snapshot ?? prefs.processing
+            if snapshot == nil, m == .upscale { s.upscaleFactor = prefs.tools.upscaleFactor }
+            return s
+        }()
         let batch = UUID()
         lastBatchID = batch
         // Upscaling is bound by the Neural Engine (one tile at a time): 2 lanes overlap decode/encode with inference.

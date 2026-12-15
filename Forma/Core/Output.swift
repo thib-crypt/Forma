@@ -63,7 +63,7 @@ enum OutputResolver {
     /// Where the result of `input` should go. Returns nil when the policy says to skip.
     static func destination(for input: URL, format: FormatDescriptor, mode: ProcessMode,
                             settings: OutputSettings, index: Int, suffix: String? = nil,
-                            overrideFolder: URL? = nil) throws -> URL? {
+                            overrideFolder: URL? = nil, upscaleFactor: Int = 2) throws -> URL? {
         let fm = FileManager.default
         var folder: URL
         if let overrideFolder {
@@ -82,7 +82,7 @@ enum OutputResolver {
         let pattern: String
         switch mode {
         case .compress where !settings.samePatternForCompress: pattern = settings.compressPattern
-        case .upscale: pattern = settings.upscalePattern.isEmpty ? "{original}@2x" : settings.upscalePattern
+        case .upscale: pattern = UpscaleNaming.pattern(settings.upscalePattern, factor: upscaleFactor)
         default: pattern = settings.convertPattern
         }
         var base = NamePattern.render(pattern, NamePattern.context(for: input, format: format, index: index))
@@ -91,7 +91,7 @@ enum OutputResolver {
 
         // Never overwrite the source itself (unless "replace originals", handled by the pipeline via a temp file).
         if url.standardizedFileURL.path == input.standardizedFileURL.path {
-            url = folder.appendingPathComponent(base + ["compress": "_compressed", "upscale": "_x2"][mode.rawValue, default: "_converted"]).appendingPathExtension(format.ext)
+            url = folder.appendingPathComponent(base + ["compress": "_compressed", "upscale": "_x\(upscaleFactor)"][mode.rawValue, default: "_converted"]).appendingPathExtension(format.ext)
         }
         guard fm.fileExists(atPath: url.path) else { return url }
         switch settings.conflict {

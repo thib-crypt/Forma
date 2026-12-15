@@ -49,6 +49,7 @@ enum CLI {
 
         let mode: ProcessMode = cmd == "convert" ? .convert : cmd == "upscale" ? .upscale : .compress
         var snap = PreferencesStore.loadSnapshot().processing
+        if mode == .upscale { snap.upscaleFactor = PreferencesStore.loadSnapshot().tools.upscaleFactor }
         var target: FormatDescriptor?
         var outDir: URL?
         var files: [URL] = []
@@ -64,6 +65,10 @@ enum CLI {
             case "--to", "-t":
                 guard let v = value(), let f = FormatCatalog.resolve(v) else { fputs("Format inconnu. Voir `forma formats`.\n", stderr); return 2 }
                 target = f
+            case "--factor", "--scale":
+                guard let v = value()?.replacingOccurrences(of: "x", with: "").replacingOccurrences(of: "×", with: ""),
+                      let n = Int(v), n == 2 || n == 4 else { fputs("--factor attend 2 ou 4.\n", stderr); return 2 }
+                snap.upscaleFactor = n
             case "--quality", "-q":
                 guard let v = value().flatMap(Int.init) else { return 2 }
                 snap.image.preset = .custom; snap.image.customQuality = v
@@ -587,8 +592,9 @@ enum CLI {
     UTILISATION
       forma convert <fichiers|dossiers…> --to <format> [options]
       forma compress <fichiers|dossiers…> [options]
-      forma upscale <images|dossiers…> [--to <format>] [-o <dossier>]
-                               agrandit ×2 par super-résolution IA (Neural Engine)
+      forma upscale <images|dossiers…> [--factor 2|4] [--to <format>] [-o <dossier>]
+                               agrandit par super-résolution IA (Neural Engine) ; facteur par défaut : celui
+                               de l'outil Agrandir (×4) ; ×4 jusqu'à 12 Mpx, ×2 jusqu'à 50 Mpx
       forma history [-n 20] [--json]   derniers traitements (toutes origines)
       forma undo [<id>…]       annule le dernier lot (ou les entrées données)
       forma formats            liste des formats de sortie
