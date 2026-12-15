@@ -4,7 +4,8 @@ import AppKit
 /// `forma` command-line interface (the app binary itself, symlinked into /usr/local/bin).
 enum CLI {
     static let commands: Set<String> = ["convert", "compress", "upscale", "formats", "tools", "help", "--help", "-h", "--version", "version", "info", "history", "undo", "optimize", "request", "run", "finder", "drop",
-                                          "combine-pdfs", "split-pdf", "organize-pages", "images-to-pdf"]
+                                          "combine-pdfs", "split-pdf", "organize-pages", "images-to-pdf",
+                                          "watch", "presets", "completion"]
 
     static func shouldHandle(_ args: [String]) -> Bool {
         guard args.count > 1 else { return false }
@@ -16,7 +17,11 @@ enum CLI {
         var rest = Array(args.dropFirst(2))
         switch cmd {
         case "help", "--help", "-h": print(usage); return 0
-        case "--version", "version":
+        case "version": return version(rest)
+        case "watch": return watch(rest)
+        case "presets": return presets(rest)
+        case "completion": return completion(rest)
+        case "--version":
             print("forma \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")"); return 0
         case "formats":
             for kind in [MediaKind.image, .audio, .video, .office] {
@@ -605,6 +610,9 @@ enum CLI {
       forma undo [<id>…]       annule le dernier lot (ou les entrées données)
       forma formats            liste des formats de sortie
       forma tools              état des moteurs (ffmpeg, ImageMagick…)
+      forma version [--json]   versions de Forma et des moteurs installés
+      forma presets list [--kind image|video|audio] [--json] | show <id|nom> [--json]
+      forma completion zsh     script de complétion (source <(forma completion zsh))
 
     OPTIONS
       -t, --to <fmt>           format de sortie (jpg, webp, heic, avif, mp4, mp3, docx, pdf, md, epub…)
@@ -642,5 +650,10 @@ enum CLI {
       forma drop <fichiers…> [--expiry 7d] [--direct]   envoie sur Drop et copie le lien (forma drop --help)
       forma finder status|enable|disable|reset   état des extensions Finder et Partager
       forma finder menu [--container|--toolbar] <fichiers…>   affiche le menu Finder pour ces fichiers
+
+    DOSSIERS SURVEILLÉS (traités par l'app Forma ouverte)
+      forma watch list [--json]
+      forma watch add <dossier> [--action compress|convert|upscale|images-to-pdf|combine-pdfs] [--to <format>] [-r] [-o <sous-dossier>]
+      forma watch remove <id|dossier> [--yes]     (forma watch help pour toutes les options)
     """
 }
