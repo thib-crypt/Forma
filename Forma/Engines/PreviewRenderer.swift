@@ -86,7 +86,7 @@ enum PreviewRenderer {
             return try await renderVideo(input: input, format: format, mode: mode, snapshot: snapshot, compress: compress, started: started, progress: progress)
         }
         guard format.kind == .image else { throw ToolError("Aperçu disponible pour les sorties image uniquement.") }
-        var settings = snapshot.image
+        var settings = snapshot.resolvedImage
         settings.pdfPerPage = false
         let job = ImageEngine.Job(input: input, inputClass: cls, format: format, settings: settings, mode: mode, compress: compress, near: dir)
         let produced = try await ImageEngine.process(job, progress: progress)
@@ -111,7 +111,7 @@ enum PreviewRenderer {
         guard info.duration > 0 else { throw ToolError("Durée de la vidéo inconnue.") }
         let full = MediaEngine.effectiveDuration(info.duration, snapshot.video)
         let fullJob = MediaEngine.Job(input: input, inputKind: .video, format: format, video: snapshot.video, audio: snapshot.audio,
-                                      image: snapshot.image, mode: mode, compress: compress, near: cacheDir)
+                                      image: snapshot.resolvedImage, mode: mode, compress: compress, near: cacheDir)
 
         // Remux: nothing is re-encoded, the result is the original stream.
         if MediaEngine.remuxArguments(fullJob, info: info, out: cacheDir.appendingPathComponent("x.\(format.ext)")) != nil {

@@ -51,7 +51,8 @@ struct Recipe: Codable, Equatable, Identifiable, Sendable {
         if let q = o.quality { parts.append("qualité \(q)") }
         if let d = o.maxDimension { parts.append("≤ \(d) px") }
         if let k = o.targetSizeKB { parts.append(k >= 1024 ? "≤ \(k / 1024) Mo" : "≤ \(k) Ko") }
-        if let m = o.metadata { parts.append(m == .stripAll ? "sans métadonnées" : m == .keepAll ? "métadonnées conservées" : "métadonnées essentielles") }
+        if let m = o.metadata { parts.append(m == .stripAll ? "sans métadonnées" : m == .keepAll ? "métadonnées conservées"
+                                             : m == .custom ? "métadonnées choisies dans les Réglages" : "métadonnées essentielles") }
         if o.replaceOriginals == true { parts.append("remplace les originaux") }
         if destination != .standard { parts.append(destination.label.lowercased()) }
         if drop != nil { parts.append("envoi sur Drop") }

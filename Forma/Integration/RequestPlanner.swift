@@ -173,7 +173,7 @@ enum RequestPlanner {
         if let m = o.metadata { s.image.metadata = m }
         if let c = o.compressWhileConverting { s.compressWhileConverting = c }
         if let r = o.replaceOriginals { s.output.replaceOriginals = r }
-        if let w = o.watermark { s.image.watermark.enabled = w && s.image.watermark.imagePath != nil }
+        if let w = o.watermark { s.image.watermark.enabled = w && s.watermarks.contains { !$0.imagePath.isEmpty } }
     }
 }
 

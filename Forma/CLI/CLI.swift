@@ -6,7 +6,8 @@ enum CLI {
     static let commands: Set<String> = ["convert", "compress", "upscale", "formats", "tools", "help", "--help", "-h", "--version", "version", "info", "history", "undo", "optimize", "request", "run", "finder", "drop",
                                           "combine-pdfs", "split-pdf", "organize-pages", "images-to-pdf",
                                           "watch", "presets", "completion",
-                                          "combine-videos", "merge-audio", "split-chapters", "slideshow"]
+                                          "combine-videos", "merge-audio", "split-chapters", "slideshow",
+                                          "estimate"]
 
     static func shouldHandle(_ args: [String]) -> Bool {
         guard args.count > 1 else { return false }
@@ -41,6 +42,7 @@ enum CLI {
         case "run": return runRecipe(rest)
         case "finder": return finder(rest)
         case "drop": return drop(rest)
+        case "estimate": return estimate(rest)
         case let c where toolCommands[c] != nil: return tool(toolCommands[c]!, rest)
         case let c where mediaCommands[c] != nil: return media(mediaCommands[c]!, rest)
         case "info":
@@ -611,6 +613,8 @@ enum CLI {
       forma history [-n 20] [--json]   derniers traitements (toutes origines)
       forma undo [<id>…]       annule le dernier lot (ou les entrées données)
       forma formats            liste des formats de sortie
+      forma estimate <fichiers…> [--to <format>] [--mode compress|convert] [--verify] [--json]
+                               taille estimée avant traitement (--verify : compare au vrai résultat)
       forma tools              état des moteurs (ffmpeg, ImageMagick…)
       forma version [--json]   versions de Forma et des moteurs installés
       forma presets list [--kind image|video|audio] [--json] | show <id|nom> [--json]

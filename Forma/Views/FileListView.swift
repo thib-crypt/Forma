@@ -8,7 +8,9 @@ struct FileListView: View {
         @Bindable var model = model
         List(selection: $model.selection) {
             ForEach(model.items) { item in
-                FileRow(item: item)
+                Group {
+                    if model.mode == .upscale { FileRow(item: item) } else { FileTableRow(item: item) }
+                }
                     .tag(item.id)
                     .listRowSeparator(.hidden)
                     .contextMenu { FileContextMenu(item: item) }
@@ -18,6 +20,9 @@ struct FileListView: View {
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if model.mode != .upscale, !model.items.isEmpty { FileTableHeader() }
+        }
         .onDeleteCommand { model.remove(model.selection) }
         .onKeyPress(.space) {
             guard let item = model.items.first(where: { model.selection.contains($0.id) }) else { return .ignored }
@@ -42,7 +47,7 @@ struct FileRow: View {
     @State private var hovering = false
 
     private var target: FormatDescriptor? {
-        if let o = item.targetOverride { return FormatCatalog.format(o) }
+        if let o = item.overrideFormat { return o }
         return store.prefs.processing.target(for: item.url, kind: item.kind, mode: model.mode)
     }
 
@@ -164,6 +169,7 @@ struct StatusView: View {
 
 struct FormatOverrideMenu: View {
     @Environment(PreferencesStore.self) private var store
+    @Environment(AppModel.self) private var model
     let item: FileItem
     @State private var show = false
     var body: some View {
@@ -171,7 +177,7 @@ struct FormatOverrideMenu: View {
             show = true
         } label: {
             HStack(spacing: 3) {
-                Text(item.targetOverride.flatMap(FormatCatalog.format)?.name ?? "Auto")
+                Text(item.targetOverride == FormatRules.keep ? "Garder" : item.targetOverride.flatMap(FormatCatalog.format)?.name ?? "Auto")
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold))
             }
             .font(.caption)
@@ -183,8 +189,8 @@ struct FormatOverrideMenu: View {
         .popover(isPresented: $show, arrowEdge: .bottom) {
             FormatPicker(kind: item.kind, selection: Binding(
                 get: { item.targetOverride ?? "" },
-                set: { item.targetOverride = $0.isEmpty ? nil : $0; show = false }
-            ), allowAuto: true)
+                set: { item.targetOverride = $0.isEmpty ? nil : $0; model.rememberFormat(item.targetOverride, for: [item]); show = false }
+            ), allowAuto: true, allowKeep: true)
         }
     }
 }

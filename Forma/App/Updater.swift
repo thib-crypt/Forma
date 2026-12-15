@@ -13,6 +13,12 @@ final class Updater {
     /// Démarre les vérifications planifiées (il suffit de toucher `shared`).
     func start() {}
 
+    /// Settings › À propos: daily automatic check.
+    var automaticallyChecks: Bool {
+        get { controller.updater.automaticallyChecksForUpdates }
+        set { controller.updater.automaticallyChecksForUpdates = newValue }
+    }
+
     func checkForUpdates() {
         NSApp.activate()
         controller.checkForUpdates(nil)

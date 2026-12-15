@@ -120,14 +120,24 @@ enum WatermarkPosition: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Whether images get a watermark, and which one of the library (`ProcessingSnapshot.watermarks`).
 struct WatermarkSettings: Codable, Equatable, Sendable {
     var enabled = false
+    /// Forma 2.0: the library entry to apply (nil or unknown = the first one).
+    var activeID: UUID? = nil
+    // Forma ≤ 1.5 single watermark: only read to migrate into the library (`PreferencesMigration`).
     var imagePath: String? = nil
     var opacity: Double = 0.6          // 0…1
     var relativeSize: Double = 0.18     // fraction of the image width
     var margin: Double = 0.03           // fraction of the shortest side
     var position: WatermarkPosition = .bottomRight
     var applyToVideos = false
+    /// The watermark to draw, filled from the library when a run starts (`ProcessingSnapshot.resolvedImage`). Not saved.
+    var resolved: WatermarkPreset? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, activeID, imagePath, opacity, relativeSize, margin, position, applyToVideos
+    }
 }
 
 struct ImageSettings: Codable, Equatable, Sendable {
@@ -149,17 +159,46 @@ struct ImageSettings: Codable, Equatable, Sendable {
     var colorSpace: ColorSpaceTarget = .keep
     var renderingIntent: RenderingIntent = .perceptual
     var orientation: OrientationMode = .autoFix
-    var metadata: MetadataMode = .keepEssential
+    /// Forma 2.0: « Tout garder » by default for new preferences (stored values are kept).
+    var metadata: MetadataMode = .keepAll
+    /// Categories kept by `MetadataMode.custom`.
+    var metadataKeep: Set<MetadataCategory> = MetadataCategory.essential
     var backgroundHex: String = "#FFFFFF"            // used when flattening alpha
+    /// Written even when the metadata is removed.
     var copyrightEnabled = false
     var copyright: String = ""
     var artist: String = ""
+    var copyrightCredit: String = ""
+    var copyrightContact: String = ""
     var watermark = WatermarkSettings()
+    /// Trims a uniform border (the color of the corners) before resizing.
+    var trimBorders = false
+    /// How far (%) a pixel may differ from the border color and still be trimmed.
+    var trimFuzzPercent: Int = 5
+    /// Which picture of a multi-size icon (.icns, .ico) a conversion keeps.
+    var icnsSize: IconExtractSize = .largest
     var pdfPerPage = true                           // PDF → image: one file per page
     var pdfDPI: Int = 200
     var animatedFrames = true                        // keep animation when possible
 
     func quality() -> Int { preset.quality(custom: customQuality) }
+
+    /// Whether a metadata category is written.
+    func keeps(_ c: MetadataCategory) -> Bool { metadata.keptCategories(custom: metadataKeep).contains(c) }
+
+    /// Nothing at all is written: the external encoders may strip everything (no copyright to keep).
+    var stripsEverything: Bool { metadata == .stripAll && !copyrightEnabled }
+
+    /// The orientation tag is only kept when its category is: otherwise the pixels are turned upright.
+    var effectiveOrientation: OrientationMode { orientation == .keepTag && keeps(.orientation) ? .keepTag : .autoFix }
+
+    /// Color conversion applied to `image`. Without the « profil colorimétrique » category (« Choisir quoi garder »),
+    /// a wide-gamut image is brought to sRGB, so dropping its profile does not change its colors.
+    func effectiveColorSpace(of image: CGImage) -> ColorSpaceTarget {
+        guard colorSpace == .keep, metadata == .custom, !metadataKeep.contains(.colorProfile) else { return colorSpace }
+        guard let cs = image.colorSpace, cs.model == .rgb, cs.name != CGColorSpace.sRGB else { return .keep }
+        return .sRGB
+    }
 }
 
 // MARK: - Video settings
@@ -324,7 +363,9 @@ struct AudioSettings: Codable, Equatable, Sendable {
     var mono = false
     var normalize = false
     var embedCoverArt = true                // cover.jpg/folder.jpg from the source folder
-    var skipIfArtwork = true
+    var skipIfArtwork = true                // files that already have cover art keep it
+    /// File names looked for in the source folder, in order.
+    var coverArtNames: String = CoverArtNames.defaultList
     var compressCodec: String = "AAC"       // codec used by "compress" for audio
 
     var effectiveBitrate: Int { preset.bitrate ?? bitrate }
@@ -361,8 +402,9 @@ struct OutputSettings: Codable, Equatable, Sendable {
     var destination: OutputDestination = .alongside
     var subfolderName = "Forma"
     var customFolderPath: String? = nil
-    var convertPattern = "{original}"
-    var compressPattern = "{original}_compressed"
+    /// Forma 2.0 defaults for new preferences; stored patterns are kept.
+    var convertPattern = "{original}_converti"
+    var compressPattern = "{original}_compressé"
     var upscalePattern = "{original}@2x"
     var samePatternForCompress = false
     var conflict: ConflictPolicy = .rename
@@ -428,6 +470,8 @@ struct ProcessingSnapshot: Codable, Equatable, Sendable {
     var compressWhileConverting = false
     var compressAfterConverting = false
     var upscaleTarget = "SAME"          // "SAME" keeps the original format when it can be written losslessly enough
+    /// Forma 2.0: the watermark library (Settings › Filigrane). `image.watermark` says which one applies.
+    var watermarks: [WatermarkPreset] = []
     /// Optional on disk so snapshots saved by older versions (scheduled jobs) still decode.
     var documentTarget: String? = nil
     var officeTarget: String {
@@ -446,8 +490,11 @@ struct ProcessingSnapshot: Codable, Equatable, Sendable {
             if kind == .audio, let f = FormatDescriptor.audioCompressTarget(for: url, codec: audio.compressCodec) { return f }
             return FileDetection.sameFormat(for: url) ?? (kind == .document ? FormatCatalog.format("PDF") : nil)
         }
-        let ext = url.pathExtension.lowercased()
-        if let m = mappings.first(where: { $0.input == ext }), let f = FormatCatalog.format(m.output) { return f }
+        switch FormatRules.outcome(for: url.pathExtension, rules: mappings.map { ($0.input, $0.output) }) {
+        case .keep: if let f = FileDetection.sameFormat(for: url) { return f }
+        case .format(let id): if let f = FormatCatalog.format(id) { return f }
+        case .none: break
+        }
         switch kind {
         case .image, .document: return FormatCatalog.format(imageTarget)
         case .video: return FormatCatalog.format(videoTarget)
@@ -458,6 +505,25 @@ struct ProcessingSnapshot: Codable, Equatable, Sendable {
 }
 
 extension ProcessingSnapshot {
+    /// The watermark the images get, if any.
+    var activeWatermark: WatermarkPreset? {
+        guard image.watermark.enabled else { return nil }
+        let usable = watermarks.filter { !$0.imagePath.isEmpty }
+        return usable.first { $0.id == image.watermark.activeID } ?? usable.first
+    }
+
+    /// The image settings handed to the engines: the active watermark is resolved from the library.
+    var resolvedImage: ImageSettings {
+        var s = image
+        s.watermark.resolved = activeWatermark
+        return s
+    }
+
+    /// The format of a per-file choice: a format id, or « Garder » (the input format).
+    static func format(forOverride id: String, url: URL) -> FormatDescriptor? {
+        id == FormatRules.keep ? FileDetection.sameFormat(for: url) : FormatCatalog.format(id)
+    }
+
     /// Formats an upscaled image may keep (raster, single image, good quality writer). Others become PNG.
     static let upscaleKeepable: Set<String> = ["JPEG", "PNG", "HEIC", "TIFF", "WEBP", "AVIF", "JXL", "JP2", "BMP", "PSD", "TGA"]
     static let upscaleChoices = ["SAME", "PNG", "HEIC", "JPEG", "TIFF", "WEBP", "AVIF", "JXL"]
@@ -526,6 +592,11 @@ struct Preferences: Codable, Equatable, Sendable {
 
     // Forma 2.0: options of the tools (their popovers) and the drop tiles of the menu bar panel.
     var tools = ToolPreferences()
+
+    // Forma 2.0 (lot 7): « Convertir les images déposées en » ("" = according to the input format), and the last
+    // format chosen for each input extension (what a newly dropped file of that extension gets).
+    var droppedImageTarget: String = ""
+    var lastOutputFormats: [String: String] = [:]
 
     /// The Dock rule actually applied: Forma must stay reachable, so without the menu bar item it can at most
     /// hide its Dock icon while no window is open.
@@ -653,7 +724,8 @@ final class PreferencesStore {
 
     private init() {
         var loaded = Preferences()
-        if let data = UserDefaults.standard.data(forKey: key), let p = Self.decode(data) {
+        let stored = Self.testFile.map { FileManager.default.contents(atPath: $0) } ?? UserDefaults.standard.data(forKey: key)
+        if let data = stored, let p = Self.decode(data) {
             loaded = p
             // First launch with rules: carry over the old single-setting optimizer.
             if let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any], raw["clipboard"] == nil {
@@ -676,7 +748,9 @@ final class PreferencesStore {
         pendingSave?.cancel()
         let snapshot = prefs
         let work = DispatchWorkItem { [key] in
-            if let data = try? JSONEncoder().encode(snapshot) { UserDefaults.standard.set(data, forKey: key) }
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            if let file = Self.testFile { try? data.write(to: URL(fileURLWithPath: file), options: .atomic) }
+            else { UserDefaults.standard.set(data, forKey: key) }
         }
         pendingSave = work
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.25, execute: work)
@@ -697,22 +771,24 @@ final class PreferencesStore {
         return Preferences()
     }
 
-    /// Tolerant decoding: stored values are merged over the defaults, so settings added in a later
-    /// version (missing keys) never reset the user's preferences.
+    /// Tolerant decoding: stored values are upgraded (`PreferencesMigration`), then merged over the defaults, so settings
+    /// added in a later version (missing keys) never reset the user's preferences. Saved image / video / audio presets and
+    /// scheduled jobs are merged element by element, because arrays are not merged.
     nonisolated static func decode(_ data: Data) -> Preferences? {
-        if let p = try? JSONDecoder().decode(Preferences.self, from: data) { return p }
-        guard let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let defData = try? JSONEncoder().encode(Preferences()),
-              let defaults = try? JSONSerialization.jsonObject(with: defData) as? [String: Any],
-              let merged = try? JSONSerialization.data(withJSONObject: merge(defaults, stored)) else { return nil }
-        return try? JSONDecoder().decode(Preferences.self, from: merged)
-    }
-
-    nonisolated private static func merge(_ base: [String: Any], _ over: [String: Any]) -> [String: Any] {
-        var out = base
-        for (k, v) in over {
-            if let b = base[k] as? [String: Any], let o = v as? [String: Any] { out[k] = merge(b, o) } else { out[k] = v }
+        guard let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return try? JSONDecoder().decode(Preferences.self, from: data)
         }
-        return out
+        func json<T: Encodable>(_ value: T) -> [String: Any] {
+            (try? JSONEncoder().encode(value)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        }
+        var stored = PreferencesMigration.upgrade(raw)
+        PreferencesMigration.fillElements(&stored, key: "imagePresets", field: "value", defaults: json(ImageSettings()))
+        PreferencesMigration.fillElements(&stored, key: "videoPresets", field: "value", defaults: json(VideoSettings()))
+        PreferencesMigration.fillElements(&stored, key: "audioPresets", field: "value", defaults: json(AudioSettings()))
+        PreferencesMigration.fillElements(&stored, key: "scheduledJobs", field: "snapshot", defaults: json(ProcessingSnapshot()))
+        let defaults = json(Preferences())
+        guard !defaults.isEmpty,
+              let merged = try? JSONSerialization.data(withJSONObject: PreferencesMigration.merge(defaults, stored)) else { return nil }
+        return try? JSONDecoder().decode(Preferences.self, from: merged)
     }
 }

@@ -45,21 +45,27 @@ enum CompressionPreset: String, Codable, CaseIterable, Identifiable, Sendable {
 
 enum MetadataMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case keepAll, keepEssential, stripAll
+    /// Forma 2.0: the categories chosen in Settings › Général (`ImageSettings.metadataKeep`).
+    case custom
     var id: String { rawValue }
     var label: String {
         switch self {
         case .keepAll: "Tout conserver"
         case .keepEssential: "Essentiel seulement"
         case .stripAll: "Tout supprimer"
+        case .custom: "Choisir quoi garder"
         }
     }
     var help: String {
         switch self {
         case .keepAll: "Conserve EXIF, GPS, auteur, profil colorimétrique."
-        case .keepEssential: "Garde date, appareil, copyright et profil couleur ; retire le GPS et le reste."
-        case .stripAll: "Fichiers les plus légers, sans appareil, date ni copyright."
+        case .keepEssential: "Garde date, appareil, copyright, orientation et profil couleur ; retire la position, les numéros de série et le reste."
+        case .stripAll: "Fichiers les plus légers, sans appareil, date ni copyright (le copyright activé dans les réglages est tout de même écrit)."
+        case .custom: "Ne garde que les catégories cochées."
         }
     }
+    /// Order of the choices in Settings, from the lightest files to the most complete.
+    static let settingsOrder: [MetadataMode] = [.stripAll, .keepEssential, .keepAll, .custom]
 }
 
 enum ProcessMode: String, Codable, CaseIterable, Identifiable, Sendable {
