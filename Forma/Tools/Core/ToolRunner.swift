@@ -44,6 +44,10 @@ enum ToolRunners {
         case .slideshow: AnyToolRunner(SlideshowRunner())
         case .mergeAudio: AnyToolRunner(MergeAudioRunner())
         case .splitChapters: AnyToolRunner(SplitChaptersRunner())
+        case .crop: AnyToolRunner(CropRunner())
+        case .removeBackground: AnyToolRunner(RemoveBackgroundRunner())
+        case .vectorize: AnyToolRunner(VectorizeRunner())
+        case .appIcons: AnyToolRunner(AppIconsRunner())
         default: nil
         }
     }

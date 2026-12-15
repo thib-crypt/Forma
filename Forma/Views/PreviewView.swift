@@ -137,8 +137,14 @@ struct PreviewView: View {
         var override: String?
         var output: URL?
     }
+    /// The settings a run would use now (Agrandir: with the window tool's factor).
+    private var liveSnapshot: ProcessingSnapshot {
+        var s = store.prefs.processing
+        if mode == .upscale { s.upscaleFactor = store.prefs.tools.upscaleFactor }
+        return s
+    }
     private var renderKey: RenderKey {
-        RenderKey(live: isLive, snapshot: isLive ? store.prefs.processing : ProcessingSnapshot(),
+        RenderKey(live: isLive, snapshot: isLive ? liveSnapshot : ProcessingSnapshot(),
                   override: item?.targetOverride, output: isLive ? nil : existingOutput)
     }
 

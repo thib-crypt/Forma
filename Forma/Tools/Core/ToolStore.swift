@@ -24,6 +24,8 @@ final class ToolItem: Identifiable {
     var trim: MediaTrim?
     var outputs: [URL] = []
     var historyID: UUID?
+    /// A per-row choice of the tool (Vectoriser: the row's style), nil = the tool's default.
+    var choice: String?
 
     init(url: URL) {
         self.url = url
@@ -96,6 +98,15 @@ final class ToolStore {
             openForPages(url)
             return 1
         }
+        if tool.takesOneFile {
+            // One image at a time (Icônes d'app): a new one replaces the current one.
+            guard !isRunning, let url = files.first else { return 0 }
+            clear()
+            let item = ToolItem(url: url)
+            items = [item]
+            inspect(item)
+            return 1
+        }
         let known = Set(items.map(\.url))
         let new = files.filter { !known.contains($0) }.map(ToolItem.init)
         guard !new.isEmpty else { return 0 }
@@ -134,7 +145,7 @@ final class ToolStore {
     private func inspect(_ item: ToolItem) {
         loadThumbnail(item)
         if MediaTools.handles(tool) { MediaTools.inspect(item, tool: tool); return }
-        let url = item.url, isPDF = tool.takesPDFOnly
+        let url = item.url, isPDF = tool.takesPDFOnly || FileDetection.classify(item.url) == .pdf
         Task.detached(priority: .userInitiated) {
             if isPDF {
                 let probe = PDFTools.probe(url)
@@ -234,6 +245,8 @@ final class ToolStore {
             if source?.pageCount == nil { return "Lecture du PDF…" }
             if pages.isEmpty { return "Gardez au moins une page" }
         case .combineVideos, .slideshow, .mergeAudio, .splitChapters: return MediaTools.blocker(self)
+        case .crop, .removeBackground, .vectorize, .appIcons:
+            if let b = imageToolBlocker { return b }
         default: break
         }
         return nil
@@ -273,7 +286,11 @@ final class ToolStore {
                         let out = try await runner.run([item.url], options: options, context: ctx)
                         item.outputs = out
                         item.historyID = ctx.entries.count > before ? ctx.entries.last : nil
-                        item.status = .done
+                        if out.isEmpty, let issue = ctx.issue(for: item.url) {
+                            item.status = issue.skipped ? .skipped(issue.message) : .failed(issue.message)
+                        } else {
+                            item.status = .done
+                        }
                         made += out
                     } catch is CancellationError {
                         item.status = .cancelled
@@ -328,19 +345,22 @@ final class ToolStore {
         lastOutputs = made
         lastHistoryIDs = entries
         let failures = items.filter { if case .failed = $0.status { true } else { false } }.count
+        let skipped = items.filter { if case .skipped = $0.status { true } else { false } }.count
         if let failure {
             failed = true
             summary = failure
         } else if made.isEmpty {
             failed = failures > 0
-            summary = stopped ? "Arrêté : rien n'a été écrit" : failures > 0 ? "\(failures) échec\(failures > 1 ? "s" : "")" : nil
+            summary = stopped ? "Arrêté : rien n'a été écrit"
+                : failures > 0 ? "\(failures) échec\(failures > 1 ? "s" : "")"
+                : skipped > 0 ? "Rien n'a été écrit : \(skipped) fichier\(skipped > 1 ? "s" : "") ignoré\(skipped > 1 ? "s" : "")" : nil
         } else {
             failed = false
-            let total = made.reduce(Int64(0)) { $0 + $1.fileSize }
-            var parts = [made.count == 1 ? "« \(made[0].lastPathComponent) » créé"
-                         : "\(made.count) \(MediaTools.handles(tool) ? "fichiers" : "PDF") créés",
+            let total = made.reduce(Int64(0)) { $0 + $1.totalSize }
+            var parts = [made.count == 1 ? "« \(made[0].lastPathComponent) » créé" : tool.createdSummary(made.count),
                          total.formattedBytes, AppModel.format(elapsed)]
             if failures > 0 { parts.append("\(failures) échec\(failures > 1 ? "s" : "")") }
+            if skipped > 0 { parts.append("\(skipped) ignoré\(skipped > 1 ? "s" : "")") }
             let left = items.filter { $0.status == .cancelled }.count
             if stopped { parts.append(left > 0 ? "arrêté, \(left) restant\(left > 1 ? "s" : "")" : "arrêté") }
             summary = parts.joined(separator: " · ")
@@ -371,6 +391,7 @@ final class ToolStore {
             o.password = password
             return try? enc.encode(o)
         case .combineVideos, .slideshow, .mergeAudio, .splitChapters: return MediaTools.options(for: self)
+        case .crop, .removeBackground, .vectorize, .appIcons: return imageToolOptions()
         default: return nil
         }
     }

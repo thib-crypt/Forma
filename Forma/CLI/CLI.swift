@@ -11,6 +11,7 @@ enum CLI {
 
     static func shouldHandle(_ args: [String]) -> Bool {
         guard args.count > 1 else { return false }
+        if imageToolCommands[args[1]] != nil { return true }
         return commands.contains(args[1])
     }
 
@@ -45,6 +46,7 @@ enum CLI {
         case "estimate": return estimate(rest)
         case let c where toolCommands[c] != nil: return tool(toolCommands[c]!, rest)
         case let c where mediaCommands[c] != nil: return media(mediaCommands[c]!, rest)
+        case let c where imageToolCommands[c] != nil: return imageTool(imageToolCommands[c]!, rest)
         case "info":
             for p in rest {
                 let u = URL(fileURLWithPath: p)
@@ -56,6 +58,7 @@ enum CLI {
 
         let mode: ProcessMode = cmd == "convert" ? .convert : cmd == "upscale" ? .upscale : .compress
         var snap = PreferencesStore.loadSnapshot().processing
+        if mode == .upscale { snap.upscaleFactor = PreferencesStore.loadSnapshot().tools.upscaleFactor }
         var target: FormatDescriptor?
         var outDir: URL?
         var files: [URL] = []
@@ -71,6 +74,10 @@ enum CLI {
             case "--to", "-t":
                 guard let v = value(), let f = FormatCatalog.resolve(v) else { fputs("Format inconnu. Voir `forma formats`.\n", stderr); return 2 }
                 target = f
+            case "--factor", "--scale":
+                guard let v = value()?.replacingOccurrences(of: "x", with: "").replacingOccurrences(of: "×", with: ""),
+                      let n = Int(v), n == 2 || n == 4 else { fputs("--factor attend 2 ou 4.\n", stderr); return 2 }
+                snap.upscaleFactor = n
             case "--quality", "-q":
                 guard let v = value().flatMap(Int.init) else { return 2 }
                 snap.image.preset = .custom; snap.image.customQuality = v
@@ -608,8 +615,9 @@ enum CLI {
     UTILISATION
       forma convert <fichiers|dossiers…> --to <format> [options]
       forma compress <fichiers|dossiers…> [options]
-      forma upscale <images|dossiers…> [--to <format>] [-o <dossier>]
-                               agrandit ×2 par super-résolution IA (Neural Engine)
+      forma upscale <images|dossiers…> [--factor 2|4] [--to <format>] [-o <dossier>]
+                               agrandit par super-résolution IA (Neural Engine) ; facteur par défaut : celui
+                               de l'outil Agrandir (×4) ; ×4 jusqu'à 12 Mpx, ×2 jusqu'à 50 Mpx
       forma history [-n 20] [--json]   derniers traitements (toutes origines)
       forma undo [<id>…]       annule le dernier lot (ou les entrées données)
       forma formats            liste des formats de sortie
@@ -668,6 +676,17 @@ enum CLI {
                                dans le sens de la plupart des fichiers ; --trim une fois vaut pour toutes les vidéos ;
                                --device phone montre chaque image sur l'écran d'un téléphone dessiné.
       Ces commandes acceptent aussi --overwrite, --json et --quiet. Il faut FFmpeg (brew install ffmpeg).
+    OUTILS IMAGE
+      forma crop <images|pdf…> [--top N] [--bottom N] [--left N] [--right N] [--auto-trim] [--fuzz 0-50]
+                 [--ratio L:H [--anchor center|top|bottom|left|right|smart]] [-o <dossier>]
+                               « <nom>_rogné » ; marges en px (images) ou en mm (PDF, texte et liens gardés)
+      forma remove-background <images…> [--crop] [--background #RRGGBB] [--format png|heic]
+                               « <nom>_détouré.png » ; une image sans sujet est ignorée, les autres continuent
+      forma vectorize <images…> [--style logo|photo|bw] [-o <dossier>]
+                               « <nom>.svg », tracé par vtracer
+      forma app-icons <image> [--macos] [--windows] [--ios] [--shape none|continuous] [-o <dossier>]
+                               dossier « <nom> (icônes d'app) » : AppIcon.icns, AppIcon.ico, AppIcon.appiconset
+      Ces commandes acceptent aussi --overwrite, --json et --quiet. Les résultats vont dans l'historique.
 
     RECETTES & INTÉGRATION FINDER
       forma run <recette> <fichiers…> [--json]   applique une recette (forma run --list)

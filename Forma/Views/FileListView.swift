@@ -140,7 +140,7 @@ struct StatusView: View {
                         .padding(.horizontal, 7).padding(.vertical, 2)
                         .background(Color.accentColor.opacity(0.16), in: .capsule)
                         .foregroundStyle(.tint)
-                        .help(item.note ?? "Agrandi ×2 par super-résolution IA")
+                        .help(item.note ?? "Agrandi par super-résolution IA")
                 } else if let s = item.savings, abs(s) >= 0.005 {
                     Text(s > 0 ? "−\(Int((s * 100).rounded())) %" : "+\(Int((-s * 100).rounded())) %")
                         .font(.caption.weight(.semibold).monospacedDigit())

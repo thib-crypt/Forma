@@ -16,6 +16,10 @@ struct ToolStorePage: View {
             case .organizePages: OrganizePagesList(store: store)
             case .splitChapters: SplitChaptersList(store: store)
             case .slideshow: SlideshowList(store: store)
+            case .crop: CropList(store: store)
+            case .removeBackground: RemoveBackgroundList(store: store)
+            case .vectorize: VectorizeTable(store: store)
+            case .appIcons: AppIconsSourceView(store: store)
             default: ToolFileList(store: store)
             }
         } bar: {
@@ -27,6 +31,10 @@ struct ToolStorePage: View {
             case .combineVideos, .mergeAudio: MediaConcatBar(store: store)
             case .splitChapters: SplitChaptersBar(store: store)
             case .slideshow: SlideshowBar(store: store)
+            case .crop: CropBar(store: store)
+            case .removeBackground: RemoveBackgroundBar(store: store)
+            case .vectorize: VectorizeBar(store: store)
+            case .appIcons: AppIconsBar(store: store)
             default: EmptyView()
             }
         }
@@ -168,15 +176,17 @@ struct ToolItemStatusView: View {
 // MARK: - Bottom bar
 
 /// Bottom bar of a store tool: status on the left, the options popover and the verb on the right; Arrêter while it
-/// runs (what is done stays).
-struct ToolStoreBar<Options: View>: View {
+/// runs (what is done stays). Tools without an options popover pass a nil summary; `controls` sit in the middle.
+struct ToolStoreBar<Options: View, Controls: View>: View {
     let store: ToolStore
     /// Left line when idle ("3 PDF · 45 pages").
     let status: String
     let verb: String
     let verbSymbol: String
-    let optionsSummary: String
+    /// Nil: no options button.
+    let optionsSummary: String?
     @ViewBuilder var options: Options
+    @ViewBuilder var controls: Controls
 
     var body: some View {
         ToolBottomBarLayout(progress: store.isRunning ? store.progress : nil) {
@@ -185,9 +195,9 @@ struct ToolStoreBar<Options: View>: View {
                 secondLine
             }
         } controls: {
-            EmptyView()
+            controls
         } actions: {
-            ToolOptionsButton(summary: optionsSummary) { options }
+            if let optionsSummary { ToolOptionsButton(summary: optionsSummary) { options } }
             if !store.isRunning, store.tool.shape == .perFile, store.pendingCount == 0, !store.items.isEmpty {
                 Button { store.resetAll() } label: { Label("Refaire", systemImage: "arrow.counterclockwise") }
                     .buttonStyle(.glass)
@@ -242,6 +252,15 @@ struct ToolStoreBar<Options: View>: View {
         } else {
             Text("Prêt. Glissez d'autres fichiers pour les ajouter.").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
         }
+    }
+}
+
+extension ToolStoreBar where Controls == EmptyView {
+    /// A bar with an options popover and nothing in the middle (the PDF tools).
+    init(store: ToolStore, status: String, verb: String, verbSymbol: String, optionsSummary: String?,
+         @ViewBuilder options: () -> Options) {
+        self.init(store: store, status: status, verb: verb, verbSymbol: verbSymbol, optionsSummary: optionsSummary,
+                  options: options, controls: { EmptyView() })
     }
 }
 

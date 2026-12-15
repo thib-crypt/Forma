@@ -19,15 +19,17 @@ struct ToolIDTests {
     }
 
     @Test func availableToolsComeFromTheRegistry() {
-        #expect(ToolID.available == [.convert, .compress, .upscale, .combineVideos, .slideshow, .mergeAudio, .splitChapters,
+        #expect(ToolID.available == [.convert, .compress, .crop, .removeBackground, .upscale, .vectorize, .appIcons,
+                                     .combineVideos, .slideshow, .mergeAudio, .splitChapters,
                                      .combinePDFs, .splitPDF, .organizePages, .imagesToPDF])
-        #expect(ToolID.available.map(\.shortcutDigit) == [1, 2, 3, 4, 5, 6, 7, 8, 9, nil, nil])
-        #expect(ToolID.crop.shortcutDigit == nil)
+        #expect(ToolID.available.map(\.shortcutDigit) == [1, 2, 3, 4, 5, 6, 7, 8, 9, nil, nil, nil, nil, nil, nil])
+        #expect(ToolID.transcribe.shortcutDigit == nil)
         // Availability is exactly "has an engine": the pipeline for the three modes, a runner for the PDF tools.
         for tool in ToolID.allCases { #expect(tool.isAvailable == (tool.engine != nil)) }
         for mode in ProcessMode.allCases { #expect(ToolID(mode).engine == .pipeline(mode)) }
         #expect(ToolSection.pdf.tools.allSatisfy { $0.engine == .runner })
         #expect([ToolID.combineVideos, .slideshow, .mergeAudio, .splitChapters].allSatisfy { $0.engine == .runner })
+        #expect([ToolID.crop, .removeBackground, .vectorize, .appIcons].allSatisfy { $0.engine == .runner })
         #expect(ToolID.transcribe.engine == nil)
     }
 

@@ -88,7 +88,8 @@ enum PreviewRenderer {
         guard format.kind == .image else { throw ToolError("Aperçu disponible pour les sorties image uniquement.") }
         var settings = snapshot.resolvedImage
         settings.pdfPerPage = false
-        let job = ImageEngine.Job(input: input, inputClass: cls, format: format, settings: settings, mode: mode, compress: compress, near: dir)
+        var job = ImageEngine.Job(input: input, inputClass: cls, format: format, settings: settings, mode: mode, compress: compress, near: dir)
+        job.upscaleFactor = UpscaleFactor(scale: snapshot.upscaleFactor).rawValue
         let produced = try await ImageEngine.process(job, progress: progress)
         defer { produced.forEach { try? FileManager.default.removeItem(at: $0.url) } }
         guard let file = produced.first?.url, file.fileSize > 0 else { throw ToolError("L'aperçu n'a pas pu être généré.") }

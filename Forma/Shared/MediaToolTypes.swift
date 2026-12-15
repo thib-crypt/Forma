@@ -644,7 +644,7 @@ enum SlideshowGeometry {
     static func seconds(_ v: Double) -> String { String(format: "%.3f", max(0, v)) }
 }
 
-/// `#RRGGBB` or `#RGB` → ffmpeg's `0xRRGGBB`, and its components.
+/// `#RRGGBB` or `#RGB` → its components (0…255 or 0…1), normalised text, or ffmpeg's `0xRRGGBB`.
 enum HexColor {
     static func parse(_ text: String) -> (r: Int, g: Int, b: Int)? {
         var s = text.trimmingCharacters(in: .whitespaces)
@@ -662,6 +662,17 @@ enum HexColor {
     static func ffmpeg(_ text: String) -> String {
         let c = parse(text) ?? (0, 0, 0)
         return String(format: "0x%02X%02X%02X", c.r, c.g, c.b)
+    }
+
+    /// Components from 0 to 1 (Core Graphics, AppKit).
+    static func unit(_ text: String) -> (r: Double, g: Double, b: Double)? {
+        parse(text).map { (Double($0.r) / 255, Double($0.g) / 255, Double($0.b) / 255) }
+    }
+
+    /// `#RRGGBB` from components between 0 and 1.
+    static func string(r: Double, g: Double, b: Double) -> String {
+        func c(_ v: Double) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
+        return String(format: "#%02X%02X%02X", c(r), c(g), c(b))
     }
 }
 

@@ -41,7 +41,11 @@ VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$BUILT/
 # The app is not sandboxed, so Sparkle's XPC services are not needed.
 FW="$BUILT/Contents/Frameworks/Sparkle.framework"
 rm -rf "$FW/Versions/B/XPCServices" "$FW/XPCServices"
-for target in "$FW/Versions/B/Autoupdate" "$FW/Versions/B/Updater.app" "$FW"; do
+# The vtracer helper (Vectoriser) is signed by the build phase; signed again here with the same flags as the rest.
+HELPERS=()
+[[ -x "$BUILT/Contents/Helpers/vtracer" ]] && HELPERS+=("$BUILT/Contents/Helpers/vtracer") \
+  || echo "⚠︎ Contents/Helpers/vtracer absent : Vectoriser sera indisponible (scripts/build-vtracer.sh)." >&2
+for target in "$FW/Versions/B/Autoupdate" "$FW/Versions/B/Updater.app" "$FW" "${HELPERS[@]}"; do
   codesign --force --sign "$SIGN_ID" --options runtime --timestamp "$target"
 done
 codesign --force --sign "$SIGN_ID" --options runtime --timestamp \

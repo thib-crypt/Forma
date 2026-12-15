@@ -26,6 +26,7 @@ enum ImageEngine {
         var near: URL               // volume used for temp files
         /// Picture of a multi-image source to read (sizes of an .icns / .ico).
         var frameIndex: Int = 0
+        var upscaleFactor = 2       // Agrandir: 2 or 4
     }
 
     typealias Progress = @Sendable (Double) -> Void
@@ -110,7 +111,18 @@ enum ImageEngine {
         return [try await postOptimize(produced, job: job)]
     }
 
-    // MARK: Upscale ×2 (AI super-resolution)
+    // MARK: Upscale ×2 / ×4 (AI super-resolution)
+
+    /// Agrandir refuses animations and multi-page files (only the first image would be enlarged) and alpha masks
+    /// without colour (the model works on colour).
+    static func checkUpscalable(_ input: URL, inputClass: InputClass, image: CGImage) throws {
+        if inputClass == .raster, let src = CGImageSourceCreateWithURL(input as CFURL, nil), CGImageSourceGetCount(src) > 1 {
+            throw ToolError("Les images animées ou à plusieurs pages ne peuvent pas être agrandies.")
+        }
+        if image.alphaInfo == .alphaOnly || (image.colorSpace == nil && image.bitsPerPixel == image.bitsPerComponent) {
+            throw ToolError("Cette image n'est qu'un masque de transparence, sans couleur : elle ne peut pas être agrandie.")
+        }
+    }
 
     /// Full-resolution decode (oriented) → AI ×2 → colour/alpha render → high-quality encode.
     /// Resize and watermark settings are ignored here: this mode exists to enlarge.
@@ -129,8 +141,10 @@ enum ImageEngine {
             throw ToolError("Impossible de lire l'image. Elle est peut-être corrompue ou dans un format non pris en charge.")
         }
         try Task.checkCancellation()
+        let factor = UpscaleFactor(scale: job.upscaleFactor)
+        try checkUpscalable(job.input, inputClass: job.inputClass, image: decoded.image)
         progress(0.08)
-        let result = try await Upscaler.upscale2x(decoded.image) { p in progress(0.08 + p * 0.8) }
+        let result = try await Upscaler.upscale(decoded.image, factor: factor) { p in progress(0.08 + p * 0.8) }
         try Task.checkCancellation()
 
         // Colour-space conversion / alpha flattening for the output format, at the new size.
@@ -139,9 +153,10 @@ enum ImageEngine {
         let rendered = try render(result.image, settings: job.settings, format: job.format, target: target)
         var props = decoded.props
         props[kCGImagePropertyOrientation] = 1   // pixels are already upright
-        if let dpi = props[kCGImagePropertyDPIWidth] as? Double, job.settings.dpi == nil {   // same print size, twice the detail
-            props[kCGImagePropertyDPIWidth] = dpi * 2
-            props[kCGImagePropertyDPIHeight] = (props[kCGImagePropertyDPIHeight] as? Double ?? dpi) * 2
+        if let dpi = props[kCGImagePropertyDPIWidth] as? Double, job.settings.dpi == nil {   // same print size, more detail
+            let k = Double(factor.rawValue)
+            props[kCGImagePropertyDPIWidth] = dpi * k
+            props[kCGImagePropertyDPIHeight] = (props[kCGImagePropertyDPIHeight] as? Double ?? dpi) * k
         }
         progress(0.9)
         var produced = try await encodeImage(rendered, sourceProps: props, job: job, suffix: nil)

@@ -472,6 +472,9 @@ struct ProcessingSnapshot: Codable, Equatable, Sendable {
     var upscaleTarget = "SAME"          // "SAME" keeps the original format when it can be written losslessly enough
     /// Forma 2.0: the watermark library (Settings › Filigrane). `image.watermark` says which one applies.
     var watermarks: [WatermarkPreset] = []
+    /// Agrandir: 2 or 4. Nil (older snapshots, recipes, Finder, Services, watched folders) means ×2; the window's tool
+    /// and the CLI set it from `ToolPreferences.upscaleFactor`.
+    var upscaleFactor: Int? = nil
     /// Optional on disk so snapshots saved by older versions (scheduled jobs) still decode.
     var documentTarget: String? = nil
     var officeTarget: String {
@@ -618,6 +621,15 @@ struct ToolPreferences: Codable, Equatable, Sendable {
     var splitChapters = SplitChaptersOptions()
     /// Never holds the trims (window or CLI only).
     var slideshow = SlideshowOptions()
+    // Image tools (lot 3).
+    var crop = CropOptions()
+    var removeBackground = RemoveBackgroundOptions()
+    /// Only the style for every row: the per-row styles live in the window.
+    var vectorize = VectorizeOptions()
+    var appIcons = AppIconsOptions()
+    /// Agrandir: factor of the window's tool, the CLI's default and Shortcuts' choice. The Finder menu, Services,
+    /// recipes and watched folders keep ×2 (`ProcessingSnapshot.upscaleFactor` stays nil there).
+    var upscaleFactor = 4
     /// Tools of the menu bar panel's drop tiles, left to right (2 to 4).
     var menuBarTiles: [ToolID] = ToolPreferences.defaultTiles
 

@@ -466,7 +466,8 @@ enum HistoryUndo {
         var report = Report()
         for o in e.outputs where fm.fileExists(atPath: o.path) {
             let u = o.url
-            if u.fileSize != o.size { report.keptModified.append(u); continue }
+            // A folder output (Icônes d'app) is recorded with the size of its contents.
+            if u.fileSize != o.size && u.totalSize != o.size { report.keptModified.append(u); continue }
             try fm.trashItem(at: u, resultingItemURL: nil)
             report.trashedOutputs.append(u)
         }

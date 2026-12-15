@@ -1,5 +1,12 @@
 import Foundation
 
+/// An input that gave no result: skipped (not an error, the run goes on) or failed.
+struct ToolIssue: Sendable {
+    let input: URL
+    let message: String
+    let skipped: Bool
+}
+
 /// What a runner gets besides its inputs and options: progress, stop, where and under which name to write, the
 /// history entry, and the Trash.
 ///
@@ -101,8 +108,9 @@ final class ToolContext: @unchecked Sendable {
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         return lock.withLock {
             let name: String
-            if overwrite, !reserved.contains("\(base).\(ext)".lowercased()) {
-                name = "\(base).\(ext)"
+            let plain = ext.isEmpty ? base : "\(base).\(ext)"
+            if overwrite, !reserved.contains(plain.lowercased()) {
+                name = plain
             } else {
                 name = ToolNaming.unique(base, ext: ext, reserved: reserved) { fm.fileExists(atPath: folder.appendingPathComponent($0).path) }
             }
@@ -143,6 +151,22 @@ final class ToolContext: @unchecked Sendable {
         for t in left { try? FileManager.default.removeItem(at: t) }
     }
 
+    // MARK: Inputs that gave nothing
+
+    /// Inputs a runner left without a result and went on: skipped (an image without a subject…) or failed (one bad
+    /// file in a batch). The window shows them on their row, the CLI prints them.
+    private(set) var issues: [ToolIssue] = []
+
+    func skip(_ input: URL, _ reason: String) {
+        lock.withLock { issues.append(ToolIssue(input: input, message: reason, skipped: true)) }
+    }
+
+    func fail(_ input: URL, _ message: String) {
+        lock.withLock { issues.append(ToolIssue(input: input, message: message, skipped: false)) }
+    }
+
+    func issue(for input: URL) -> ToolIssue? { lock.withLock { issues.last { $0.input == input } } }
+
     // MARK: History
 
     /// History entries recorded by this context, in order.
@@ -166,7 +190,7 @@ final class ToolContext: @unchecked Sendable {
             id: UUID(), date: Date(), tool: tool, origin: origin, batch: batch, input: first,
             inputs: inputs.count > 1 ? inputs : [],
             inputSize: inputSize,
-            outputs: outputs.map { HistoryOutput(path: $0.path, size: $0.fileSize) },
+            outputs: outputs.map { HistoryOutput(path: $0.path, size: $0.totalSize) },
             formatName: formatName, trashed: lock.withLock { trashed }, note: note,
             duration: Date().timeIntervalSince(started))
         HistoryStore.shared.record(entry)

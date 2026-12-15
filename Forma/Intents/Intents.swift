@@ -118,8 +118,8 @@ struct CompressFilesIntent: AppIntent {
 }
 
 struct UpscaleImagesIntent: AppIntent {
-    static let title: LocalizedStringResource = "Agrandir des images ×2"
-    static let description = IntentDescription("Double la définition des images par super-résolution IA, sur le Neural Engine, avec Forma.")
+    static let title: LocalizedStringResource = "Agrandir des images"
+    static let description = IntentDescription("Agrandit les images ×2 ou ×4 par super-résolution IA, sur le Neural Engine, avec Forma.")
     static let openAppWhenRun = false
 
     @Parameter(title: "Images", supportedContentTypes: [.image])
@@ -128,13 +128,18 @@ struct UpscaleImagesIntent: AppIntent {
     @Parameter(title: "Format de sortie", description: "Laisser vide pour garder le format d'origine.", optionsProvider: FormatOptionsProvider())
     var format: String?
 
+    /// ×2 by default so that shortcuts saved before the choice existed keep doing what they did.
+    @Parameter(title: "Facteur", default: .x2)
+    var factor: UpscaleFactorChoice
+
     static var parameterSummary: some ParameterSummary {
-        Summary("Agrandir \(\.$files) ×2") { \.$format }
+        Summary("Agrandir \(\.$files) \(\.$factor)") { \.$format }
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<[IntentFile]> {
         var snap = PreferencesStore.loadSnapshot().processing
         snap.output.replaceOriginals = false
+        snap.upscaleFactor = factor.factor.rawValue
         let target = format.flatMap(FormatCatalog.resolve).flatMap { $0.kind == .image ? $0 : nil }
         let result = try await IntentRunner.run(try IntentRunner.urls(from: files), mode: .upscale, snapshot: snap, target: target)
         return .result(value: result)
@@ -265,7 +270,7 @@ struct FormaShortcuts: AppShortcutsProvider {
         AppShortcut(intent: CompressFilesIntent(), phrases: ["Compresser avec \(.applicationName)", "Compress files with \(.applicationName)"],
                     shortTitle: "Compresser", systemImageName: "arrow.down.right.and.arrow.up.left")
         AppShortcut(intent: UpscaleImagesIntent(), phrases: ["Agrandir avec \(.applicationName)", "Upscale images with \(.applicationName)"],
-                    shortTitle: "Agrandir ×2", systemImageName: "sparkles")
+                    shortTitle: "Agrandir", systemImageName: "sparkles")
         AppShortcut(intent: ApplyRecipeIntent(), phrases: ["Appliquer une recette \(.applicationName)", "Apply a \(.applicationName) recipe"],
                     shortTitle: "Recette", systemImageName: "wand.and.stars")
         AppShortcut(intent: SendToDropIntent(), phrases: ["Envoyer sur Drop avec \(.applicationName)", "Send to Drop with \(.applicationName)"],
