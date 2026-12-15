@@ -8,7 +8,9 @@ extension CLI {
         let mode: ProcessMode = cmd == "convert" ? .convert : cmd == "upscale" ? .upscale : .compress
         let prefs = PreferencesStore.loadSnapshot()
         var snap = prefs.processing
-        if mode == .upscale { snap.upscaleFactor = prefs.tools.upscaleFactor }
+        // `forma upscale` without --factor stays ×2, as in 1.x: scripts and the apps that call it (Ledge's « Upscale ×2 »)
+        // expect `@2x`. The window's ×2 / ×4 choice is not the command line's.
+        if mode == .upscale { snap.upscaleFactor = 2 }
         var target: FormatDescriptor?
         var io = CLIFileOptions()
         var meta = CLIMetadataOptions()

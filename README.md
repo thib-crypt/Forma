@@ -28,7 +28,7 @@ Optional engines (see [Engines](#engines)) are installed with Homebrew; Forma te
 - **Upscale ×2 / ×4 (AI)**: Apple's on-device super-resolution model (VideoToolbox `VTSuperResolutionScaler`, Neural Engine).
   Tiles ≤ 1920 px with clamped context at ×4, Lanczos down to ×2 (supersampling, no seams/borders), alpha and
   16-bit preserved, EXIF orientation applied. ~1 s per input megapixel on an M3 Pro. Lanczos fallback on Intel.
-  `forma upscale <images> [--factor 2|4] [--to fmt]` (×4 by default in the window and the CLI; the Finder menu, Services,
+  `forma upscale <images> [--factor 2|4] [--to fmt]` (×2 unless --factor 4, as in 1.x; ×4 by default in the window; the Finder menu, Services,
   recipes and watched folders stay at ×2), Shortcut "Agrandir des images", Finder service.
 - **Before/after preview**: live re-encode with the current settings (exact size, ≈ for video from a 4 s excerpt),
   split slider / side by side / ×8 difference map, pinch & ⌘+/⌘− zoom to real pixels. Space on a row, or the eye icon.

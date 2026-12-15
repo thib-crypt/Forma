@@ -528,8 +528,8 @@ enum CLI {
       forma convert <fichiers|dossiers…> --to <format> [options]
       forma compress <fichiers|dossiers…> [options]
       forma upscale <images|dossiers…> [--factor 2|4] [--to <format>] [-o <dossier>]
-                               agrandit par super-résolution IA (Neural Engine) ; facteur par défaut : celui
-                               de l'outil Agrandir (×4) ; ×4 jusqu'à 12 Mpx, ×2 jusqu'à 50 Mpx
+                               agrandit par super-résolution IA (Neural Engine) ; ×2 sans --factor
+                               (« <nom>@2x ») ; ×4 jusqu'à 12 Mpx, ×2 jusqu'à 50 Mpx
       forma history [-n 20] [--json]   derniers traitements (toutes origines)
       forma undo [<id>…]       annule le dernier lot (ou les entrées données)
       forma formats            liste des formats de sortie
