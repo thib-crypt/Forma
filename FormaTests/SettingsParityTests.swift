@@ -261,3 +261,33 @@ struct ImageOptionTests {
         #expect(plain.withUnsafeBytes { EdgeTrimScanner.contentRect(pixels: $0, width: 20, height: 10, bytesPerRow: 80, fuzzPercent: 5) } == nil)
     }
 }
+
+@Suite("Réglages · fusion tolérante")
+struct PreferencesMergeTests {
+    struct Box: Codable, Equatable {
+        var destination: RequestDestination = .standard
+        var nested = Inner()
+        struct Inner: Codable, Equatable { var a = 1; var b = "x" }
+    }
+
+    func object<T: Encodable>(_ v: T) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(v)) as? [String: Any])
+    }
+
+    func merged(_ stored: [String: Any]) throws -> Box {
+        let m = PreferencesMigration.merge(try object(Box()), stored)
+        return try JSONDecoder().decode(Box.self, from: JSONSerialization.data(withJSONObject: m))
+    }
+
+    @Test func anotherEnumCaseReplacesTheDefault() throws {
+        for d in [RequestDestination.alongside, .clipboard, .folder("/x")] {
+            #expect(try merged(object(Box(destination: d))).destination == d)
+        }
+    }
+
+    @Test func nestedObjectsStillMerge() throws {
+        let b = try merged(["nested": ["a": 5]])
+        #expect(b.nested == Box.Inner(a: 5, b: "x"))
+        #expect(b.destination == .standard)
+    }
+}
