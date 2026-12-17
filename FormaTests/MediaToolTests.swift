@@ -65,6 +65,16 @@ struct FFMetadataTests {
         #expect(FFMetadata.escape("a=b; c#d\\e") == "a\\=b\\; c\\#d\\\\e")
         #expect(FFMetadata.escape("ligne 1\nligne 2") == "ligne 1 ligne 2")
         #expect(FFMetadata.escape("Épilogue : la suite") == "Épilogue : la suite")
+        // A backslash at the end would make ffmpeg join the next line (the next chapter) to this one.
+        #expect(FFMetadata.escape("Partie A\\") == "Partie A")
+        #expect(FFMetadata.escape("a\\b\\\\") == "a\\\\b")
+    }
+
+    @Test func aTitleEndingWithABackslashKeepsTheNextChapter() {
+        let doc = FFMetadata.document(tags: [("artist", "Moi\\")], chapters: FFMetadata.chapters(durations: [2, 2, 2], titles: ["Partie A\\", "Partie B", "Partie C"]))
+        #expect(doc.components(separatedBy: "[CHAPTER]").count == 4)
+        #expect(!doc.contains("\\\n"))
+        #expect(doc.contains("title=Partie A\nTIMEBASE") == false && doc.contains("title=Partie A\n[CHAPTER]"))
     }
 
     @Test func documentListsTagsThenChaptersInMilliseconds() {

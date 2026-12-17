@@ -219,7 +219,11 @@ enum ConcatPlanner {
 /// The text file ffmpeg reads to write tags and chapters (`;FFMETADATA1`).
 enum FFMetadata {
     /// Escapes `\`, `=`, `;` and `#` with a backslash; line breaks become spaces (a title stays on one line).
+    /// Backslashes at the end are dropped: ffmpeg's reader takes `\\` before a line break for an escaped line break,
+    /// and the next line (the next chapter) would join the title.
     static func escape(_ text: String) -> String {
+        var text = Substring(text)
+        while text.last == "\\" { text.removeLast() }
         var out = ""
         for ch in text {
             switch ch {
