@@ -661,12 +661,12 @@ enum ImageEngine {
         switch job.format.id {
         case "PNG":
             // pngquant always drops the metadata on macOS: it only runs with « Tout retirer », copyright or not. (Before
-            // 2.0 the same happened by accident: with metadata kept, a repeated --force made it fail.) The copyright
-            // ImageIO wrote is put back afterwards, so « Tout retirer » with a copyright gives the same file as without,
-            // plus the copyright.
+            // 2.0 the same happened by accident: with metadata kept, a repeated --force made it fail.) oxipng's --strip
+            // drops it too, « safe » included. So the metadata ImageIO wrote from the settings (what « Tout conserver »,
+            // « Essentiel » or the chosen categories keep, or only the copyright of « Tout retirer ») is read first and
+            // put back afterwards.
             let s = job.settings
-            let keptChunks = s.metadata == .stripAll && s.copyrightEnabled
-                ? PNGChunks.metadata(of: (try? Data(contentsOf: url)) ?? Data()) : []
+            let keptChunks = s.stripsEverything ? [] : PNGChunks.metadata(of: (try? Data(contentsOf: url)) ?? Data())
             if s.lossyPNG, s.quality() < 95, s.metadata == .stripAll, Tool.pngquant.isAvailable {
                 let q = s.quality()
                 let r = try await ProcessRunner.run(Tool.pngquant.path!, ["--quality=\(max(0, q - 20))-\(q)", "--speed", "3", "--force",
