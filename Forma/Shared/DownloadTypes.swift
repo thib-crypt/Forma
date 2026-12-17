@@ -98,6 +98,11 @@ enum YtDlpArguments {
         return a
     }
 
+    /// True when yt-dlp's `--help` lists `--js-runtimes` (versions from late 2025 on).
+    static func helpListsJSRuntimes(_ help: String) -> Bool {
+        help.range(of: #"(^|\s)--js-runtimes(\s|$)"#, options: .regularExpression) != nil
+    }
+
     /// Reads a link without downloading (title, formats, subtitles).
     static func probe(_ link: String, jsRuntime: (name: String, path: String)?, ffmpeg: String?, cacheDir: String? = nil) -> [String] {
         common(jsRuntime: jsRuntime, ffmpeg: ffmpeg, cacheDir: cacheDir) + ["-J", "--", link]

@@ -1,6 +1,7 @@
 import Foundation
 import CoreMedia
 import VideoToolbox
+import os
 
 // « Télécharger une vidéo » runs yt-dlp. Forma keeps its own copy (the official « folder » build, which starts in
 // 0.2 s instead of 3–4 s for the one-file build) in ~/Library/Application Support/Forma/Tools/yt-dlp, checked against
@@ -172,6 +173,26 @@ enum YtDlp {
         return nil
     }
 
+    /// The JavaScript engine to hand to `binary`, if it takes one. `--js-runtimes` only exists in recent versions: an
+    /// older yt-dlp (an old Homebrew or PATH copy) stops at an unknown option, so the engine goes only to a yt-dlp
+    /// whose help lists the option.
+    static func jsRuntime(for binary: YtDlpBinary) async -> (name: String, path: String)? {
+        guard let js = jsRuntime() else { return nil }
+        return await acceptsJSRuntimes(binary) ? js : nil
+    }
+
+    private static let jsSupport = OSAllocatedUnfairLock<[String: Bool]>(initialState: [:])
+
+    /// Whether `binary` knows `--js-runtimes`, read once per binary and version from its help.
+    static func acceptsJSRuntimes(_ binary: YtDlpBinary) async -> Bool {
+        let key = binary.path + "|" + (binary.version?.description ?? "")
+        if let known = jsSupport.withLock({ $0[key] }) { return known }
+        let r = try? await ProcessRunner.run(binary.path, ["--help"], timeout: 60)
+        let ok = r.map { $0.status == 0 && YtDlpArguments.helpListsJSRuntimes(String(decoding: $0.stdout, as: UTF8.self)) } ?? false
+        jsSupport.withLock { $0[key] = ok }
+        return ok
+    }
+
     /// AV1 only when the Mac decodes it in hardware (M3 and later): otherwise QuickTime would stutter or refuse it.
     static var av1Playable: Bool { VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1) }
 
@@ -211,7 +232,7 @@ enum VideoDownloader {
 
     /// Title, formats and subtitles of a link (yt-dlp -J). Playlists, protected videos and lives are refused here.
     static func probe(_ link: String, binary: YtDlpBinary) async throws -> VideoProbe {
-        let args = YtDlpArguments.probe(link, jsRuntime: YtDlp.jsRuntime(), ffmpeg: YtDlp.ffmpeg, cacheDir: YtDlp.cacheFolder.path)
+        let args = YtDlpArguments.probe(link, jsRuntime: await YtDlp.jsRuntime(for: binary), ffmpeg: YtDlp.ffmpeg, cacheDir: YtDlp.cacheFolder.path)
         let r = try await ProcessRunner.run(binary.path, args, timeout: 180)
         try Task.checkCancellation()
         guard r.status == 0 else { throw DownloadError.from(stderr: r.stderr) }
@@ -258,7 +279,7 @@ enum VideoDownloader {
         let args = YtDlpArguments.download(request.link, quality: request.quality, av1: YtDlp.av1Playable, base: request.base,
                                            folder: request.folder.path, tempFolder: temp.path,
                                            subtitleLanguage: request.subtitleLanguage, subtitleFormat: request.subtitleFormat,
-                                           jsRuntime: YtDlp.jsRuntime(), ffmpeg: YtDlp.ffmpeg, cacheDir: YtDlp.cacheFolder.path)
+                                           jsRuntime: await YtDlp.jsRuntime(for: binary), ffmpeg: YtDlp.ffmpeg, cacheDir: YtDlp.cacheFolder.path)
         let tracker = StreamTracker(estimate: estimate)
         let started = Date()
         onProgress(Progress(stage: .downloading, fraction: nil, label: "Préparation…"))

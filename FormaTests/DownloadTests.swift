@@ -50,6 +50,21 @@ struct YtDlpArgumentTests {
         #expect(YtDlpArguments.probe("https://e.com/v", jsRuntime: nil, ffmpeg: nil).suffix(3) == ["-J", "--", "https://e.com/v"])
     }
 
+    @Test func jsRuntimesOnlyForAYtDlpThatKnowsTheOption() {
+        let recent = """
+            --plugin-dirs DIR               Path to an additional directory
+            --js-runtimes RUNTIME[:PATH]    Additional JavaScript runtime to enable
+            --no-js-runtimes                Clear JavaScript runtimes to enable
+        """
+        #expect(YtDlpArguments.helpListsJSRuntimes(recent))
+        let old = """
+            --plugin-dirs PATH              Path to an additional directory
+            --no-js-runtimes                (not a real option, but must not count)
+        """
+        #expect(!YtDlpArguments.helpListsJSRuntimes(old))
+        #expect(!YtDlpArguments.helpListsJSRuntimes(""))
+    }
+
     @Test func progressLines() {
         let line = #"FORMA-DL {"status":"downloading","downloaded_bytes":1048576,"total_bytes":4194304,"speed":524288.5,"eta":6}"#
         #expect(YtDlpProgressParser.parse(line) == .progress(downloaded: 1_048_576, total: 4_194_304, speed: 524288.5, eta: 6, finished: false))
