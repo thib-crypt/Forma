@@ -196,6 +196,13 @@ final class ToolJobRun: @unchecked Sendable {
                 let before = ctx.entries.count
                 do {
                     let out = try await runner.run(inputs, options: plan.options, context: ctx)
+                    // A unit that made nothing because its file was skipped (no subject, nothing to trim…) says why,
+                    // like Transcrire: the Finder's panel, the watched folders and Shortcuts show the reason.
+                    if out.isEmpty, let issue = inputs.lazy.compactMap({ ctx.issue(for: $0) }).first {
+                        let why: Error = issue.skipped ? ToolSkipped(issue.message) : ToolError(issue.message)
+                        await event(.finished(i, .failure(why), entries: Array(ctx.entries.dropFirst(before))))
+                        continue
+                    }
                     await event(.finished(i, .success(out), entries: Array(ctx.entries.dropFirst(before))))
                 } catch {
                     if ctx.isCancelled || error is CancellationError { break }

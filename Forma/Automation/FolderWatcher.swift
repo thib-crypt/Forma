@@ -431,9 +431,10 @@ final class FolderWatcher {
         end(folder)
     }
 
-    /// Results written inside a watched folder are never taken for new files.
+    /// Results written inside a watched folder are never taken for new files. A result that is a folder (the icons of
+    /// Icônes d'app) has its files marked too: « Tout retraiter » with subfolders would otherwise make icons of them.
     private func markOutputs(_ outputs: [URL], folder: WatchedFolder) {
-        for o in outputs {
+        for o in WatchOutputs.files(outputs) {
             guard let s = Self.stamp(o) else { continue }
             for f in folders where o.path.hasPrefix(f.path + "/") {
                 ledger.mark(f.id, path: o.path, size: s.size, modified: s.modified, output: true)

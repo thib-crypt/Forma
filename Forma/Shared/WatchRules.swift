@@ -213,6 +213,29 @@ struct WatchLedger: Codable, Equatable, Sendable {
     func count(_ folder: UUID) -> Int { folders[folder.uuidString]?.count ?? 0 }
 }
 
+/// What a watched folder records as its results: each result, and every file inside a result that is a folder (the
+/// icons of Icônes d'app), so that « Tout retraiter » with subfolders never takes them for new files.
+enum WatchOutputs {
+    static func files(_ outputs: [URL]) -> [URL] {
+        let fm = FileManager.default
+        var all: [URL] = []
+        for o in outputs {
+            all.append(o)
+            var folder: ObjCBool = false
+            guard fm.fileExists(atPath: o.path, isDirectory: &folder), folder.boolValue,
+                  let e = fm.enumerator(atPath: o.path) else { continue }
+            // Relative names, appended to the result's own path: its form stays the one the ledger knows (a URL
+            // enumerator would resolve /var into /private/var).
+            for case let rel as String in e where !rel.split(separator: "/").contains(where: { $0.hasPrefix(".") }) {
+                let f = o.appendingPathComponent(rel)
+                var isFolder: ObjCBool = false
+                if fm.fileExists(atPath: f.path, isDirectory: &isFolder), !isFolder.boolValue { all.append(f) }
+            }
+        }
+        return all
+    }
+}
+
 // MARK: - Sizes typed by people
 
 enum ByteSizeText {

@@ -204,3 +204,28 @@ struct ImageToolReviewFixTests {
         #expect(ToolID.crop.takes(URL(fileURLWithPath: "/tmp/a.pdf")))
     }
 }
+
+@Suite("Dossiers surveillés · résultats en dossier")
+struct WatchOutputsTests {
+    @Test func filesInsideAResultFolderAreRecordedToo() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("forma-outputs-\(UUID().uuidString)")
+        let icons = root.appendingPathComponent("logo (icônes d'app)")
+        let set = icons.appendingPathComponent("AppIcon.appiconset")
+        try FileManager.default.createDirectory(at: set, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for f in [icons.appendingPathComponent("AppIcon.icns"), icons.appendingPathComponent("AppIcon.ico"),
+                  set.appendingPathComponent("AppIcon-1024.png"), set.appendingPathComponent("Contents.json"),
+                  icons.appendingPathComponent(".DS_Store")] {
+            try Data([1, 2, 3]).write(to: f)
+        }
+        let single = root.appendingPathComponent("photo_rogné.png")
+        try Data([1]).write(to: single)
+
+        let names = Set(WatchOutputs.files([icons, single]).map { $0.path.replacingOccurrences(of: root.path + "/", with: "") })
+        #expect(names == ["logo (icônes d'app)", "logo (icônes d'app)/AppIcon.icns", "logo (icônes d'app)/AppIcon.ico",
+                          "logo (icônes d'app)/AppIcon.appiconset/AppIcon-1024.png",
+                          "logo (icônes d'app)/AppIcon.appiconset/Contents.json", "photo_rogné.png"])
+        // A result that is gone is still listed (nothing to look inside).
+        #expect(WatchOutputs.files([root.appendingPathComponent("parti.png")]).count == 1)
+    }
+}
