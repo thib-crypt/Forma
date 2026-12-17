@@ -10,9 +10,9 @@ struct DownloadedVideo: Sendable {
     var historyID: UUID?
 }
 
-/// One link, end to end, the same for the window and the CLI: read the link (unless already read), name the file
-/// from the title, download, make it playable by QuickTime, save the transcript (the site's subtitles, otherwise a
-/// transcription on this Mac), and record it in the history.
+/// One link, end to end, the same for the window and the CLI: read the link (unless already read), download it in
+/// its own folder, make it playable by QuickTime, move it to `folder` under a free name from the title, save the
+/// transcript (the site's subtitles, otherwise a transcription on this Mac), and record it in the history.
 enum DownloadJob {
     static func run(link: String, probe given: VideoProbe?, quality: DownloadQuality, folder: URL,
                     transcript: TranscribeOptions?, binary: YtDlpBinary, ctx: ToolContext,
@@ -24,22 +24,28 @@ enum DownloadJob {
             probe = try await VideoDownloader.probe(link, binary: binary)
         }
         try ctx.checkCancelled()
-        let ext = quality == .audioOnly ? "m4a" : "mp4"
         let fm = FileManager.default
-        // "<titre>.mp4", or "<titre> 2.mp4" when the folder already has one.
-        let name = ToolNaming.unique(DownloadNaming.base(title: probe.title), ext: ext) {
+        let subtitleLanguage = transcript != nil ? probe.subtitleLanguage(preferred: Locale.preferredLanguages) : nil
+        let request = VideoDownloader.Request(link: link, quality: quality, subtitleLanguage: subtitleLanguage,
+                                              subtitleFormat: transcript?.format == .vtt ? "vtt" : "srt")
+        let workspace = try VideoDownloader.Workspace.open(for: request)
+        // A stop or a failure before the video is in place leaves the folder, and its partial files, for the next
+        // attempt. Once the video is in place, the folder goes.
+        var placed = false
+        defer { workspace.close(keep: !placed) }
+        let outcome = try await ctx.cancellable {
+            try await VideoDownloader.download(request, in: workspace, binary: binary,
+                                               estimate: probe.estimatedSize(quality, av1: YtDlp.av1Playable), onProgress: onProgress)
+        }
+        let playable = try await VideoDownloader.ensurePlayable(outcome.file, in: workspace, onProgress: onProgress)
+        // "<titre>.mp4" (and "<titre>.srt"), or "<titre> 2.mp4"… when one of them is taken: nothing is replaced.
+        let exts = [playable.pathExtension.lowercased()] + (transcript.map { [$0.format.ext] } ?? [])
+        let base = DownloadNaming.freeBase(DownloadNaming.base(title: probe.title), exts: exts) {
             fm.fileExists(atPath: folder.appendingPathComponent($0).path)
         }
-        let base = String(name.dropLast(ext.count + 1))
-        let subtitleLanguage = transcript != nil ? probe.subtitleLanguage(preferred: Locale.preferredLanguages) : nil
-        let request = VideoDownloader.Request(link: link, quality: quality, folder: folder, base: base,
-                                              subtitleLanguage: subtitleLanguage,
-                                              subtitleFormat: transcript?.format == .vtt ? "vtt" : "srt")
-        let outcome = try await ctx.cancellable {
-            try await VideoDownloader.download(request, binary: binary, estimate: probe.estimatedSize(quality, av1: YtDlp.av1Playable),
-                                               onProgress: onProgress)
-        }
-        let file = try await VideoDownloader.ensurePlayable(outcome.file, onProgress: onProgress)
+        let file = try VideoDownloader.place(playable, in: folder, base: base)
+        placed = true
+        let ext = file.pathExtension.lowercased()
         var result = DownloadedVideo(file: file)
         var outputs = [file]
 
@@ -53,6 +59,7 @@ enum DownloadJob {
                     let r = try await Transcription.run(file, options, onPhase: { phase in
                         onProgress(.init(stage: .transcribing, fraction: phase.fraction, label: phase.label))
                     }, shouldStop: { ctx.isCancelled })
+                    try ctx.checkCancelled()
                     if r.hasSpeech {
                         result.transcript = try TranscribeRunner().write(r, of: file, format: options.format, ctx: ctx)
                         result.transcriptSource = .onDevice
@@ -61,12 +68,12 @@ enum DownloadJob {
                     }
                 }
             } catch is CancellationError {
-                throw CancellationError()
+                // Stopped during the transcription: the video is there, and stays in the history (undo works).
+                result.warning = "Transcription arrêtée"
             } catch {
                 // The video is there: a transcript that fails does not undo it.
                 result.warning = "Transcription impossible : \(error.localizedDescription)"
             }
-            for extra in outcome.subtitles.dropFirst() { try? fm.removeItem(at: extra) }
         }
         if let t = result.transcript { outputs.append(t) }
         var note = link
@@ -76,8 +83,8 @@ enum DownloadJob {
         return result
     }
 
-    /// The site's subtitles (`<name>.<lang>.srt`) as `<name>.<format>` beside the video, rewritten in the transcript
-    /// format (plain text for TXT).
+    /// The site's subtitles (`video.<lang>.srt`, in the download's folder) as `<name>.<format>` beside the video,
+    /// rewritten in the transcript format (plain text for TXT).
     static func saveCaptions(_ sub: URL, as format: TranscriptFormat, next video: URL, ctx: ToolContext) throws -> URL {
         let text = (try? String(contentsOf: sub, encoding: .utf8)) ?? ""
         let cues = CaptionReader.cues(text)

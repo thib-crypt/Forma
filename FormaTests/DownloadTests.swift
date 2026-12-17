@@ -27,8 +27,8 @@ struct YtDlpArgumentTests {
     }
 
     @Test func downloadArguments() {
-        let a = YtDlpArguments.download("https://example.com/v", quality: .p480, av1: false, base: "100% vrai",
-                                        folder: "/out", tempFolder: "/tmp/part", subtitleLanguage: "en",
+        let a = YtDlpArguments.download("https://example.com/v", quality: .p480, av1: false,
+                                        folder: "/cache/Downloads/abc", subtitleLanguage: "en",
                                         jsRuntime: ("node", "/opt/homebrew/bin/node"), ffmpeg: "/opt/homebrew/bin/ffmpeg",
                                         cacheDir: "/cache")
         #expect(a.prefix(3) == ["--ignore-config", "--no-playlist", "--color"])
@@ -37,15 +37,18 @@ struct YtDlpArgumentTests {
         #expect(value("--js-runtimes") == "node:/opt/homebrew/bin/node")
         #expect(value("--ffmpeg-location") == "/opt/homebrew/bin/ffmpeg")
         #expect(value("--cache-dir") == "/cache")
-        #expect(value("-o") == "100%% vrai.%(ext)s")
-        #expect(a.contains("home:/out") && a.contains("temp:/tmp/part"))
+        // Everything in the download's own folder, under a fixed name: never the destination, never the title.
+        #expect(value("-o") == "video.%(ext)s")
+        #expect(value("-P") == "home:/cache/Downloads/abc")
+        #expect(a.filter { $0 == "-P" }.count == 1)
+        #expect(!a.contains { $0.hasPrefix("temp:") })
         #expect(a.contains("--continue") && a.contains("--newline") && !a.contains("--no-part"))
         #expect(value("--sub-langs") == "en")
         #expect(value("--convert-subs") == "srt")
         #expect(a.contains("--write-subs"))
         #expect(a.contains("after_move:FORMA-FILE %(filepath)s"))
-        let none = YtDlpArguments.download("https://example.com/v", quality: .best, av1: false, base: "x", folder: "/o",
-                                           tempFolder: "/t", subtitleLanguage: nil, jsRuntime: nil, ffmpeg: nil)
+        let none = YtDlpArguments.download("https://example.com/v", quality: .best, av1: false, folder: "/o",
+                                           subtitleLanguage: nil, jsRuntime: nil, ffmpeg: nil)
         #expect(!none.contains("--write-subs") && !none.contains("--js-runtimes"))
         #expect(YtDlpArguments.probe("https://e.com/v", jsRuntime: nil, ffmpeg: nil).suffix(3) == ["-J", "--", "https://e.com/v"])
     }
@@ -216,5 +219,53 @@ struct DownloadLinkTests {
         let p = try VideoProbe(json: Data(json.utf8))
         #expect(p.allProtected)
         #expect(p.pick(.best, av1: false).video == nil)
+    }
+}
+
+@Suite("Télécharger une vidéo · dossier de travail et noms")
+struct DownloadWorkspaceTests {
+    @Test func theResultIsExactlyVideoDotContainer() {
+        // Partial files, streams waiting for the merge, subtitles and Forma's own files are not the result.
+        let names = [".lock", "video.f137.mp4", "video.f140.m4a.part", "video.fr.srt", "video.mp4.ytdl", ".forma-1.mp4",
+                     "video.webm"]
+        #expect(DownloadWorkspace.result(in: names) == "video.webm")
+        #expect(DownloadWorkspace.result(in: names + ["video.mp4"]) == "video.mp4")
+        #expect(DownloadWorkspace.result(in: ["video.mp4.part", "video.f137.mp4", "Live.webm"]) == nil)
+        #expect(DownloadWorkspace.result(in: ["video.m4a"]) == "video.m4a")
+        #expect(DownloadWorkspace.result(in: ["video.txt"]) == nil)
+    }
+
+    @Test func subtitlesOfTheDownloadOnly() {
+        let names = ["video.fr.srt", "video.en.vtt", "video.fr.srt.part", "video.mp4", "Live.fr.srt", "video.srt", "autre.fr.srt"]
+        #expect(DownloadWorkspace.subtitles(in: names, format: "srt") == ["video.fr.srt"])
+        #expect(DownloadWorkspace.subtitles(in: names, format: "vtt") == ["video.en.vtt"])
+        #expect(DownloadWorkspace.isSubtitle("video.pt-BR.vtt"))
+        #expect(!DownloadWorkspace.isSubtitle("video.f137.mp4"))
+        #expect(!DownloadWorkspace.isSubtitle("video.fr.srt.part"))
+        #expect(!DownloadWorkspace.isSubtitle("Live.fr.srt"))
+    }
+
+    @Test func onlyPathsInsideTheFolderAreTrusted() {
+        let folder = "/Users/u/Library/Caches/Forma/Downloads/abc"
+        #expect(DownloadWorkspace.contains(folder: folder, path: folder + "/video.mp4"))
+        #expect(DownloadWorkspace.contains(folder: folder + "/", path: folder + "/video.mp4"))
+        #expect(!DownloadWorkspace.contains(folder: folder, path: "/Users/u/Downloads/Live.webm"))
+        #expect(!DownloadWorkspace.contains(folder: folder, path: folder + "/../abd/video.mp4"))
+        #expect(!DownloadWorkspace.contains(folder: folder, path: folder + "x/video.mp4"))
+        #expect(!DownloadWorkspace.contains(folder: folder, path: folder))
+    }
+
+    @Test func theVideoAndItsTranscriptShareAFreeName() {
+        // The user's « Live.webm » and « Live.fr.srt » do not matter: Forma writes « Live.mp4 » and « Live.srt ».
+        var taken: Set<String> = ["live.webm", "live.fr.srt"]
+        func free(_ exts: [String]) -> String { DownloadNaming.freeBase("Live", exts: exts) { taken.contains($0.lowercased()) } }
+        #expect(free(["mp4", "srt"]) == "Live")
+        // « Live.srt » taken: the video moves to « Live 2 » as well, so that both keep one name.
+        taken.insert("live.srt")
+        #expect(free(["mp4", "srt"]) == "Live 2")
+        #expect(free(["mp4"]) == "Live")
+        taken.formUnion(["live.mp4", "live 2.mp4"])
+        #expect(free(["mp4"]) == "Live 3")
+        #expect(free(["m4a"]) == "Live")
     }
 }

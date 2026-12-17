@@ -249,39 +249,99 @@ enum VideoDownloader {
     struct Request: Sendable {
         var link: String
         var quality: DownloadQuality
-        var folder: URL
-        /// File name without extension (from the title, already free in `folder`).
-        var base: String
-        /// Language of the site's subtitles to save beside the video (nil: none).
+        /// Language of the site's subtitles to fetch (nil: none).
         var subtitleLanguage: String?
         var subtitleFormat = "srt"
     }
 
+    /// What yt-dlp left in the download's folder: the file, and the site's subtitles when asked.
     struct Outcome: Sendable {
         var file: URL
         var subtitles: [URL]
     }
 
-    /// Partial files of a link wait here between attempts (a stop, a lost connection), then go.
-    static func tempFolder(for request: Request) -> URL {
-        let key = Data("\(request.link)|\(request.quality.rawValue)".utf8).base64EncodedString()
-            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-").prefix(48)
-        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Forma/Downloads/\(key)", isDirectory: true)
+    /// The folder where one link downloads (see `DownloadWorkspace`), locked while a run works in it. A second run of
+    /// the same link at the same quality (the window and the CLI, a Shortcut) gets a folder of its own instead, which
+    /// goes at the end.
+    final class Workspace: @unchecked Sendable {
+        let folder: URL
+        /// False for a folder of its own (another run held the link's folder): it never waits for a later attempt.
+        let resumable: Bool
+        private let lock = NSLock()
+        private var descriptor: Int32?
+
+        private init(folder: URL, resumable: Bool, descriptor: Int32) {
+            self.folder = folder
+            self.resumable = resumable
+            self.descriptor = descriptor
+        }
+
+        deinit { close(keep: true) }
+
+        static var root: URL {
+            FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Forma/Downloads", isDirectory: true)
+        }
+
+        /// The folder of a link at a quality, kept between attempts.
+        static func folder(for request: Request) -> URL {
+            let key = Data("\(request.link)|\(request.quality.rawValue)".utf8).base64EncodedString()
+                .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-").prefix(48)
+            return root.appendingPathComponent(String(key), isDirectory: true)
+        }
+
+        static func open(for request: Request) throws -> Workspace {
+            let fm = FileManager.default
+            let shared = folder(for: request)
+            try fm.createDirectory(at: shared, withIntermediateDirectories: true)
+            if let fd = Self.lock(shared) { return Workspace(folder: shared, resumable: true, descriptor: fd) }
+            let own = root.appendingPathComponent("\(shared.lastPathComponent).\(UUID().uuidString)", isDirectory: true)
+            try fm.createDirectory(at: own, withIntermediateDirectories: true)
+            guard let fd = Self.lock(own) else {
+                try? fm.removeItem(at: own)
+                throw DownloadError(failure: .other, detail: "dossier de travail indisponible (\(own.path))")
+            }
+            return Workspace(folder: own, resumable: false, descriptor: fd)
+        }
+
+        /// An exclusive lock on `<folder>/.lock`, or nil when another run holds it.
+        static func lock(_ folder: URL) -> Int32? {
+            let fd = Darwin.open(folder.appendingPathComponent(".lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
+            guard fd >= 0 else { return nil }
+            if flock(fd, LOCK_EX | LOCK_NB) == 0 { return fd }
+            Darwin.close(fd)
+            return nil
+        }
+
+        /// True when `url` is a file of this folder (symbolic links resolved).
+        func contains(_ url: URL) -> Bool {
+            DownloadWorkspace.contains(folder: folder.resolvingSymlinksInPath().path, path: url.resolvingSymlinksInPath().path)
+        }
+
+        /// Releases the folder. `keep`: leave it (and its partial files) for the next attempt, after a stop or a
+        /// failure; otherwise, and always for a folder of its own, it goes.
+        func close(keep: Bool) {
+            let fd: Int32? = lock.withLock { let d = descriptor; descriptor = nil; return d }
+            guard let fd else { return }
+            if !keep || !resumable { try? FileManager.default.removeItem(at: folder) }
+            flock(fd, LOCK_UN)
+            Darwin.close(fd)
+        }
     }
 
-    /// Downloads one link. `estimate`: expected bytes (for one progress bar over the video and audio streams).
-    static func download(_ request: Request, binary: YtDlpBinary, estimate: Int64?,
+    /// Downloads one link into its folder. `estimate`: expected bytes (for one progress bar over the video and audio
+    /// streams).
+    static func download(_ request: Request, in workspace: Workspace, binary: YtDlpBinary, estimate: Int64?,
                          onProgress: @escaping @Sendable (Progress) -> Void) async throws -> Outcome {
-        let temp = tempFolder(for: request)
-        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: request.folder, withIntermediateDirectories: true)
-        let args = YtDlpArguments.download(request.link, quality: request.quality, av1: YtDlp.av1Playable, base: request.base,
-                                           folder: request.folder.path, tempFolder: temp.path,
+        let fm = FileManager.default
+        let folder = workspace.folder
+        // Subtitles of an earlier attempt go: this run fetches its own, in the format asked now.
+        for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where DownloadWorkspace.isSubtitle(name) {
+            try? fm.removeItem(at: folder.appendingPathComponent(name))
+        }
+        let args = YtDlpArguments.download(request.link, quality: request.quality, av1: YtDlp.av1Playable, folder: folder.path,
                                            subtitleLanguage: request.subtitleLanguage, subtitleFormat: request.subtitleFormat,
                                            jsRuntime: await YtDlp.jsRuntime(for: binary), ffmpeg: YtDlp.ffmpeg, cacheDir: YtDlp.cacheFolder.path)
         let tracker = StreamTracker(estimate: estimate)
-        let started = Date()
         onProgress(Progress(stage: .downloading, fraction: nil, label: "Préparation…"))
         let r = try await ProcessRunner.run(binary.path, args, timeout: 24 * 3600) { line in
             guard let event = YtDlpProgressParser.parse(line) else { return }
@@ -289,28 +349,53 @@ enum VideoDownloader {
         }
         try Task.checkCancellation()
         guard r.status == 0 else { throw DownloadError.from(stderr: r.stderr) }
-        guard let path = tracker.finalFile ?? findFile(base: request.base, in: request.folder, since: started) else {
-            throw DownloadError(failure: .other, detail: "yt-dlp n'a pas indiqué le fichier écrit")
+        let names = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
+        // The file yt-dlp reports, as long as it is in the download's folder; else `video.<ext>` there. Never a file
+        // anywhere else.
+        var file: URL?
+        if let path = tracker.finalFile {
+            let reported = URL(fileURLWithPath: path)
+            if workspace.contains(reported), fm.fileExists(atPath: reported.path) { file = reported }
         }
-        try? FileManager.default.removeItem(at: temp)
-        let file = URL(fileURLWithPath: path)
-        let subs = subtitleFiles(base: request.base, in: request.folder, since: started, excluding: file)
-        return Outcome(file: file, subtitles: subs)
+        if file == nil, let name = DownloadWorkspace.result(in: names) { file = folder.appendingPathComponent(name) }
+        guard let file else { throw DownloadError(failure: .other, detail: "yt-dlp n'a pas indiqué le fichier écrit") }
+        let subtitles = request.subtitleLanguage == nil ? []
+            : DownloadWorkspace.subtitles(in: names, format: request.subtitleFormat).map { folder.appendingPathComponent($0) }
+        return Outcome(file: file, subtitles: subtitles)
     }
 
-    private static func findFile(base: String, in folder: URL, since: Date) -> String? {
-        let items = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        return items.first {
-            $0.deletingPathExtension().lastPathComponent == base && ["mp4", "m4a", "mov", "webm", "mkv"].contains($0.pathExtension.lowercased())
-        }?.path
-    }
-
-    /// `<base>.<lang>.srt` / `.vtt` written by this run.
-    private static func subtitleFiles(base: String, in folder: URL, since: Date, excluding: URL) -> [URL] {
-        let items = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey])) ?? []
-        return items.filter {
-            ["srt", "vtt"].contains($0.pathExtension.lowercased()) && $0.lastPathComponent.hasPrefix(base + ".") && $0 != excluding
-                && ((try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast) >= since.addingTimeInterval(-2)
+    /// Moves the finished file out of its download folder into `folder`, as `base.<ext>` or the next free name. The
+    /// final rename refuses to replace a file (`RENAME_EXCL`), so nothing already there is ever overwritten. On
+    /// another volume, the file is first copied next to its destination under a hidden name: a half-copied file never
+    /// carries the real name.
+    static func place(_ file: URL, in folder: URL, base: String) throws -> URL {
+        let fm = FileManager.default
+        let ext = file.pathExtension
+        let staging = folder.appendingPathComponent(".forma-\(UUID().uuidString).\(ext)")
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try fm.moveItem(at: file, to: staging)
+        } catch {
+            try? fm.removeItem(at: staging)
+            throw DownloadError(failure: .other, detail: "impossible d'enregistrer dans « \(folder.lastPathComponent) » : \(error.localizedDescription)")
+        }
+        var reserved = Set<String>()
+        while true {
+            let name = ToolNaming.unique(base, ext: ext, reserved: reserved) { fm.fileExists(atPath: folder.appendingPathComponent($0).path) }
+            let destination = folder.appendingPathComponent(name)
+            if renamex_np(staging.path, destination.path, UInt32(RENAME_EXCL)) == 0 { return destination }
+            let code = errno
+            if code == EEXIST, reserved.count < 1000 {
+                reserved.insert(name.lowercased())   // appeared meanwhile: the next free name
+                continue
+            }
+            if code == ENOTSUP || code == EINVAL, !fm.fileExists(atPath: destination.path) {
+                // A volume without exclusive renames: checked just before.
+                if (try? fm.moveItem(at: staging, to: destination)) != nil { return destination }
+            }
+            // Back into the download folder, for the next attempt.
+            if (try? fm.moveItem(at: staging, to: file)) == nil { try? fm.removeItem(at: staging) }
+            throw DownloadError(failure: .other, detail: "impossible de nommer « \(name) » : \(String(cString: strerror(code)))")
         }
     }
 
@@ -402,14 +487,20 @@ enum VideoDownloader {
     }
 
     /// Makes `file` playable by QuickTime when it is not (container or codecs), with ffmpeg: streams QuickTime plays
-    /// are copied, the others encoded (HEVC with VideoToolbox, AAC). Returns the file to keep.
-    static func ensurePlayable(_ file: URL, onProgress: @escaping @Sendable (Progress) -> Void) async throws -> URL {
+    /// are copied, the others encoded (HEVC with VideoToolbox, AAC). Works only inside the download's folder: the file
+    /// replaced is the download itself, never a file of the user's. Returns the file to keep.
+    static func ensurePlayable(_ file: URL, in workspace: Workspace, onProgress: @escaping @Sendable (Progress) -> Void) async throws -> URL {
+        guard workspace.contains(file) else { throw DownloadError(failure: .other, detail: "fichier inattendu : \(file.path)") }
         let info = await streams(of: file)
         let need = compatibility(info, ext: file.pathExtension)
         guard need != .playable, let info, let ffmpeg = YtDlp.ffmpeg else { return file }
         let audioOnly = info.video.isEmpty
-        let out = file.deletingPathExtension().appendingPathExtension(audioOnly ? "m4a" : "mp4")
-        let temp = file.deletingLastPathComponent().appendingPathComponent(".forma-\(UUID().uuidString).\(out.pathExtension)")
+        let ext = audioOnly ? "m4a" : "mp4"
+        let fm = FileManager.default
+        let temp = workspace.folder.appendingPathComponent(".forma-\(UUID().uuidString).\(ext)")
+        // A stop, a time-out or a failure leaves no hidden half-converted file behind.
+        var converted = false
+        defer { if !converted { try? fm.removeItem(at: temp) } }
         var args = ["-hide_banner", "-nostdin", "-y", "-i", file.path, "-map", "0:v:0?", "-map", "0:a:0?"]
         let videoOK = info.video.allSatisfy(playableVideoCodecs.union(YtDlp.av1Playable ? ["av1"] : []).contains)
         let audioOK = info.audio.allSatisfy(playableAudioCodecs.contains)
@@ -421,22 +512,19 @@ enum VideoDownloader {
         args += audioOK ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "192k"]
         args += ["-movflags", "+faststart", temp.path]
         let r = try await ProcessRunner.run(ffmpeg, args, timeout: 24 * 3600)
+        try Task.checkCancellation()
         guard r.status == 0 else {
-            try? FileManager.default.removeItem(at: temp)
             let lines = r.stderr.split(whereSeparator: \.isNewline).map(String.init)
             let last = lines.last { $0.localizedCaseInsensitiveContains("error") && !$0.hasPrefix("Conversion failed") } ?? lines.last ?? ""
             throw DownloadError(failure: .other, detail: "conversion pour QuickTime impossible (\(last.prefix(160)))")
         }
-        let fm = FileManager.default
-        var final = out
-        if out != file, fm.fileExists(atPath: out.path) {
-            let folder = out.deletingLastPathComponent()
-            final = folder.appendingPathComponent(ToolNaming.unique(out.deletingPathExtension().lastPathComponent, ext: out.pathExtension) {
-                fm.fileExists(atPath: folder.appendingPathComponent($0).path)
-            })
-        }
-        try fm.removeItem(at: file)
-        try fm.moveItem(at: temp, to: final)
-        return final
+        // `video.mp4` in the download's folder: the source itself when the name is the same, or what an earlier
+        // attempt left there.
+        let out = workspace.folder.appendingPathComponent("\(DownloadWorkspace.stem).\(ext)")
+        if fm.fileExists(atPath: out.path) { try fm.removeItem(at: out) }
+        try fm.moveItem(at: temp, to: out)
+        converted = true
+        if out.standardizedFileURL != file.standardizedFileURL { try? fm.removeItem(at: file) }
+        return out
     }
 }

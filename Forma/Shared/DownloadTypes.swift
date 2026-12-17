@@ -108,14 +108,15 @@ enum YtDlpArguments {
         common(jsRuntime: jsRuntime, ffmpeg: ffmpeg, cacheDir: cacheDir) + ["-J", "--", link]
     }
 
-    /// Downloads one link into `folder` as `<base>.<ext>`. Partial files wait in `tempFolder` (kept between runs, so a
-    /// stopped download picks up where it was); only whole files reach `folder`.
-    static func download(_ link: String, quality: DownloadQuality, av1: Bool, base: String, folder: String,
-                         tempFolder: String, subtitleLanguage: String?, subtitleFormat: String = "srt",
+    /// Downloads one link into its own folder (see `DownloadWorkspace`), as `video.<ext>` beside its partial files and
+    /// subtitles. yt-dlp writes nowhere else: Forma moves the finished file out itself. The folder is kept between
+    /// attempts, so a stopped download picks up where it was.
+    static func download(_ link: String, quality: DownloadQuality, av1: Bool, folder: String,
+                         subtitleLanguage: String?, subtitleFormat: String = "srt",
                          jsRuntime: (name: String, path: String)?, ffmpeg: String?, cacheDir: String? = nil) -> [String] {
         var a = common(jsRuntime: jsRuntime, ffmpeg: ffmpeg, cacheDir: cacheDir)
         a += formatSelection(quality, av1: av1)
-        a += ["-P", "home:\(folder)", "-P", "temp:\(tempFolder)", "-o", "\(templateEscaped(base)).%(ext)s",
+        a += ["-P", "home:\(folder)", "-o", "\(templateEscaped(DownloadWorkspace.stem)).%(ext)s",
               "--continue", "--no-mtime", "--newline", "--progress",
               "--progress-template", "download:\(progressPrefix)%(progress)j",
               "--progress-template", "postprocess:\(postprocessPrefix)%(progress.status)s %(progress.postprocessor)s",
@@ -338,7 +339,70 @@ enum DownloadLinks {
     }
 }
 
+// MARK: - Workspace
+
+/// Each download works in a folder of its own, in Forma's caches: yt-dlp writes there and nowhere else, so a file of
+/// the user's with the same title can never be taken for the download (« already downloaded »), converted or deleted.
+/// The finished file is then moved to the destination under a free name. The folder stays after a stop or a failure,
+/// so that the next attempt resumes, and goes once the link is done.
+enum DownloadWorkspace {
+    /// Every file of a download is named after this in its folder: `video.mp4`, `video.fr.srt`, `video.f137.mp4.part`.
+    static let stem = "video"
+
+    /// Containers a download can end in, the most likely first.
+    static let mediaExtensions = ["mp4", "m4a", "mov", "m4v", "mkv", "webm", "mp3", "aac", "opus", "ogg", "oga", "flac",
+                                  "wav", "flv", "3gp", "avi", "ts"]
+    static let subtitleExtensions: Set<String> = ["srt", "vtt", "ass", "ssa", "ttml", "srv1", "srv2", "srv3", "json3", "lrc", "sbv"]
+
+    private static func parts(_ name: String) -> [Substring] { name.split(separator: ".", omittingEmptySubsequences: false) }
+
+    /// The finished download among the names in its folder: `video.<container>`, exactly. Partial files (`.part`,
+    /// `.ytdl`), streams waiting to be merged (`video.f137.mp4`), subtitles and Forma's own files (`.lock`, `.forma-…`)
+    /// are not it.
+    static func result(in names: [String]) -> String? {
+        let found = names.filter { name in
+            let p = parts(name)
+            return p.count == 2 && p[0] == stem && mediaExtensions.contains(p[1].lowercased())
+        }
+        return found.min { a, b in
+            (mediaExtensions.firstIndex(of: String(parts(a)[1]).lowercased()) ?? .max)
+                < (mediaExtensions.firstIndex(of: String(parts(b)[1]).lowercased()) ?? .max)
+        }
+    }
+
+    /// A subtitle file of the download: `video.<langue>.<format>`.
+    static func isSubtitle(_ name: String) -> Bool {
+        let p = parts(name)
+        return p.count >= 3 && p[0] == stem && !p[1].isEmpty && subtitleExtensions.contains(p[p.count - 1].lowercased())
+    }
+
+    /// The site's subtitles saved in the folder, in `format` (`video.fr.srt`).
+    static func subtitles(in names: [String], format: String) -> [String] {
+        names.filter { isSubtitle($0) && parts($0).last?.lowercased() == format.lowercased() }.sorted()
+    }
+
+    /// True when `path` is inside `folder`: a path that yt-dlp reports is only used there. Both are standardized
+    /// (`..`, `/private`), so a path that climbs out is not inside.
+    static func contains(folder: String, path: String) -> Bool {
+        let f = (folder as NSString).standardizingPath, p = (path as NSString).standardizingPath
+        return p.hasPrefix(f.hasSuffix("/") ? f : f + "/")
+    }
+}
+
 enum DownloadNaming {
+    /// A base name free in the destination for every extension the download writes there (the video, and its
+    /// transcript): `Titre`, else `Titre 2`, `Titre 3`… The video and its transcript keep one name, and no file
+    /// already there is replaced. `taken` gets a file name.
+    static func freeBase(_ base: String, exts: [String], taken: (String) -> Bool) -> String {
+        var candidate = base
+        var n = 2
+        while exts.contains(where: { taken($0.isEmpty ? candidate : "\(candidate).\($0)") }) {
+            candidate = "\(base) \(n)"
+            n += 1
+        }
+        return candidate
+    }
+
     /// A file name from a video's title: no path separators or control characters, no leading dot, spaces
     /// collapsed, at most 180 bytes (room for ` 2`, `.en.srt`…). "Vidéo" when nothing is left.
     static func base(title: String?) -> String {
