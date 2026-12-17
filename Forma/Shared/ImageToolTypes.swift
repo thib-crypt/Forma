@@ -393,6 +393,19 @@ enum UpscaleFactor: Int, Codable, CaseIterable, Identifiable, Sendable {
 
     /// 2 or 4; anything else (an older or newer value) is ×2.
     init(scale: Int?) { self = scale == 4 ? .x4 : .x2 }
+
+    /// Largest side a WebP holds (libwebp refuses more).
+    static let webPMaxSide = 16_383
+
+    /// Whether an image of `width × height` enlarged by this factor is too large for a WebP.
+    func exceedsWebP(width: Int, height: Int) -> Bool { max(width, height) * rawValue > Self.webPMaxSide }
+
+    /// Why a WebP cannot hold the enlargement, said before the work starts.
+    func webPRefusal(width: Int, height: Int) -> String {
+        "Le WebP ne dépasse pas \(Self.webPMaxSide.formatted()) px de côté, et cette image agrandie \(label) ferait "
+            + "\((width * rawValue).formatted()) × \((height * rawValue).formatted()) px. Choisissez un autre format de sortie "
+            + "(PNG, par exemple)\(self == .x4 ? " ou ×2" : "")."
+    }
 }
 
 enum UpscaleNaming {
@@ -401,6 +414,26 @@ enum UpscaleNaming {
         let p = pattern.isEmpty ? "{original}@2x" : pattern
         guard factor != 2 else { return p }
         return p.replacingOccurrences(of: "@2x", with: "@\(factor)x").replacingOccurrences(of: "_x2", with: "_x\(factor)")
+    }
+
+    /// The factor a result's name gives (`photo@4x`, `photo_x4`, `photo@4x 2`), or nil when its name does not say
+    /// (a pattern of the user's own). The last mark wins: `logo@2x` enlarged ×4 is `logo@2x@4x`.
+    static func factor(inName name: String) -> Int? {
+        var best: (at: String.Index, factor: Int)?
+        for f in UpscaleFactor.allCases {
+            for mark in ["@\(f.rawValue)x", "_x\(f.rawValue)"] {
+                var searchEnd = name.endIndex
+                while let r = name.range(of: mark, options: .backwards, range: name.startIndex..<searchEnd) {
+                    // A mark ends the name or is followed by something that is not a letter or a digit.
+                    if r.upperBound == name.endIndex || !(name[r.upperBound].isLetter || name[r.upperBound].isNumber) {
+                        if best.map({ r.lowerBound > $0.at }) ?? true { best = (r.lowerBound, f.rawValue) }
+                        break
+                    }
+                    searchEnd = r.lowerBound
+                }
+            }
+        }
+        return best?.factor
     }
 }
 

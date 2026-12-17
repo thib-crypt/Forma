@@ -753,7 +753,10 @@ private struct RecentRow: View {
 
     private var detail: String {
         var parts = [entry.formatName, entry.outputSize.formattedBytes]
-        if entry.mode == .upscale { parts.append("×2") }
+        if entry.mode == .upscale {
+            // The entry does not keep the factor: the result's name says it (`@4x`), or nothing is shown.
+            if let k = UpscaleNaming.factor(inName: output.deletingPathExtension().lastPathComponent) { parts.append("×\(k)") }
+        }
         else if let s = entry.savings { parts.append(s >= 0 ? "−\(Int((s * 100).rounded())) %" : "+\(Int((-s * 100).rounded())) %") }
         if entry.outputs.count > 1 { parts.append("\(entry.outputs.count) fichiers") }
         return parts.joined(separator: " · ")

@@ -143,6 +143,10 @@ enum ImageEngine {
         try Task.checkCancellation()
         let factor = UpscaleFactor(scale: job.upscaleFactor)
         try checkUpscalable(job.input, inputClass: job.inputClass, image: decoded.image)
+        // WebP stops at 16 383 px a side: said now, not after the whole enlargement.
+        if job.format.id == "WEBP", factor.exceedsWebP(width: decoded.image.width, height: decoded.image.height) {
+            throw ToolError(factor.webPRefusal(width: decoded.image.width, height: decoded.image.height))
+        }
         progress(0.08)
         let result = try await Upscaler.upscale(decoded.image, factor: factor) { p in progress(0.08 + p * 0.8) }
         try Task.checkCancellation()

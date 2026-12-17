@@ -159,9 +159,11 @@ enum Upscaler {
             }
         }
 
-        // Alpha: enlarged separately with Lanczos, then applied to the AI colour.
+        // Alpha: enlarged separately with Lanczos, then applied to the AI colour. Clamped like the colour: Lanczos
+        // would read transparency beyond the edges and give an opaque image a translucent border.
         if hasAlpha, let rgb = out.makeImage() {
-            let alpha = source.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: Double(k), kCIInputAspectRatioKey: 1.0])
+            let alpha = source.clampedToExtent()
+                .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: Double(k), kCIInputAspectRatioKey: 1.0])
                 .cropped(to: CGRect(x: 0, y: 0, width: OW, height: OH))
             let combined = CIImage(cgImage: rgb, options: [.colorSpace: space])
                 .applyingFilter("CIBlendWithAlphaMask", parameters: [kCIInputBackgroundImageKey: CIImage.empty(),
@@ -239,7 +241,8 @@ enum Upscaler {
     /// Non-AI fallback: Lanczos ×`factor` + light unsharp mask.
     static func lanczos(_ image: CGImage, factor: Int) throws -> CGImage {
         let space = workingSpace(for: image)
-        let ci = CIImage(cgImage: image, options: [.colorSpace: space])
+        // Clamped: beyond the edges, Lanczos and the unsharp mask see the edge pixels, not transparent black.
+        let ci = CIImage(cgImage: image, options: [.colorSpace: space]).clampedToExtent()
             .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: Double(factor), kCIInputAspectRatioKey: 1.0])
             .applyingFilter("CIUnsharpMask", parameters: [kCIInputRadiusKey: 1.2, kCIInputIntensityKey: 0.35])
         let rect = CGRect(x: 0, y: 0, width: image.width * factor, height: image.height * factor)

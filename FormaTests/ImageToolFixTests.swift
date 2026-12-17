@@ -129,6 +129,35 @@ struct AnimationTimingTests {
 
 @Suite("Outils image · agrandir, icônes, couleurs, PDF")
 struct ImageToolReviewFixTests {
+    @Test func webPLimitIsCheckedBeforeTheWork() {
+        // 4100 × 900 px: ×4 gives 16 400 px, over WebP's 16 383; ×2 fits.
+        #expect(UpscaleFactor.webPMaxSide == 16_383)
+        #expect(UpscaleFactor.x4.exceedsWebP(width: 4100, height: 900))
+        #expect(!UpscaleFactor.x2.exceedsWebP(width: 4100, height: 900))
+        #expect(!UpscaleFactor.x4.exceedsWebP(width: 4095, height: 4095))
+        #expect(UpscaleFactor.x4.exceedsWebP(width: 900, height: 4096))
+        #expect(UpscaleFactor.x2.exceedsWebP(width: 8192, height: 10))
+        #expect(UpscaleFactor.x4.webPRefusal(width: 4100, height: 900).contains("×2"))
+        #expect(!UpscaleFactor.x2.webPRefusal(width: 8200, height: 900).contains("ou ×2"))
+    }
+
+    @Test func factorReadFromTheResultsName() {
+        #expect(UpscaleNaming.factor(inName: "photo@4x") == 4)
+        #expect(UpscaleNaming.factor(inName: "photo@2x") == 2)
+        #expect(UpscaleNaming.factor(inName: "photo_x4") == 4)
+        #expect(UpscaleNaming.factor(inName: "photo@4x 2") == 4)        // a free name after a collision
+        #expect(UpscaleNaming.factor(inName: "logo@2x@4x") == 4)        // the last mark wins
+        #expect(UpscaleNaming.factor(inName: "logo@4x-grand") == 4)
+        #expect(UpscaleNaming.factor(inName: "photo") == nil)
+        #expect(UpscaleNaming.factor(inName: "img_x20") == nil)
+        #expect(UpscaleNaming.factor(inName: "photo@4xmas") == nil)
+        // The marks the naming writes are the marks read back.
+        for k in [2, 4] {
+            let name = UpscaleNaming.pattern("", factor: k).replacingOccurrences(of: "{original}", with: "vacances")
+            #expect(UpscaleNaming.factor(inName: name) == k)
+        }
+    }
+
     @Test func iconsGoIntoTheOutputFolderOnlyWhenAsked() throws {
         var o = AppIconsOptions()
         #expect(!o.intoOutputFolder)
