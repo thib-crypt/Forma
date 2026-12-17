@@ -96,6 +96,7 @@ extension WatchedFolder {
         case .process(.convert): parts.append("\(imageTarget)/\(videoTarget)/\(audioTarget)")
         case .process(.upscale): parts.append("×2")
         case .tool(let t) where t.shape == .assemble: parts.append("par lots de \(Int(settings.batchWindow)) s")
+        case .tool(let t): parts += WatchToolOptions.summary(for: t, settings.toolOptions)
         default: break
         }
         switch settings.destination {

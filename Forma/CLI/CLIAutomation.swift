@@ -158,15 +158,21 @@ enum CLIPreferences {
 extension CLI {
     static let watchUsage = """
     forma watch list [--json]
-    forma watch add <dossier> [--action compress|convert|upscale|images-to-pdf|combine-pdfs]
+    forma watch add <dossier> [--action compress|convert|upscale|<outil>]
                     [--to <format>] [-r] [-o <sous-dossier|/chemin>] [--same-folder]
                     [--prefix <texte>] [--suffix <texte>] [--strip] [--preset <id>]
                     [--types image,video,audio,document,office] [--min-size 100KB] [--max-size 50MB]
+                    [--ratio <L:H>] [--anchor <partie>] [--format txt|srt|vtt] [--style logo|photo|bw]
                     [--existing] [--delete-originals] [--window <secondes>] [--disabled] [--json]
     forma watch remove <id|dossier> [--yes]
 
-      --action         compress (défaut), convert, upscale ou un outil (images-to-pdf, combine-pdfs)
+      --action         compress (défaut), convert, upscale ou un outil (crop, transcribe, vectorize, images-to-pdf…)
       --to             format de conversion (convert) ; le type du format choisit la catégorie
+      --ratio          Rogner : proportions du dossier (1:1, 4:5, 3:4, 2:3, 9:16, 16:9, 4:3, 3:2)
+      --anchor         Rogner, avec --ratio : partie gardée (center, top, bottom, left, right, smart)
+      --format, -f     Transcrire : format des transcriptions (txt, srt, vtt) ; ailleurs, comme --to
+      --style          Vectoriser : style (logo, photo, bw)
+                       Sans ces quatre options, le dossier suit les réglages de l'outil.
       -r               inclut les sous-dossiers
       -o               sous-dossier des résultats (défaut : Forma) ou dossier absolu
       --same-folder    résultats dans le dossier surveillé lui-même
@@ -217,6 +223,8 @@ extension CLI {
         var json = false
         var action: WatchAction = .process(.compress)
         var format: FormatDescriptor?
+        var formatArg: (flag: String, value: String)?
+        var toolValues = WatchToolOptions.CLIValues()
         func fail(_ m: String) -> Int32 { fputs(m + "\n", stderr); return 2 }
         while let a = it.next() {
             switch a {
@@ -226,9 +234,17 @@ extension CLI {
                 else if let t = ToolID.resolve(v) ?? ToolID.resolve(v + "s"), t.isWatchable { action = .tool(t) }
                 else { return fail("Action inconnue : \(v). Possibles : compress, convert, upscale, " +
                                    ToolID.allCases.filter(\.isWatchable).map(\.cliName).joined(separator: ", ") + ".") }
-            case "--to", "-t", "--format":
-                guard let v = it.next(), let f = FormatCatalog.resolve(v) else { return fail("Format inconnu. Voir `forma formats`.") }
-                format = f
+            case "--to", "-t", "--format", "-f":
+                // Read once the action is known: with Transcrire, --format is the transcripts' format.
+                guard let v = it.next(), !v.isEmpty else { return fail("\(a) attend un format. Voir `forma formats`.") }
+                formatArg = (a, v)
+            case "--ratio", "--anchor", "--style":
+                guard let v = it.next(), !v.isEmpty else { return fail("\(a) attend une valeur.") }
+                switch a {
+                case "--ratio": toolValues.ratio = v
+                case "--anchor": toolValues.anchor = v
+                default: toolValues.style = v
+                }
             case "-r", "--recursive": folder.includeSubfolders = true
             case "-o", "--output", "--out":
                 guard let v = it.next(), !v.isEmpty else { return fail("-o attend un nom de sous-dossier ou un dossier.") }
@@ -275,6 +291,15 @@ extension CLI {
                 path = a
             }
         }
+        if let arg = formatArg {
+            if WatchToolOptions.formatIsTranscript(flag: arg.flag, tool: action.tool) { toolValues.format = arg.value }
+            else if let f = FormatCatalog.resolve(arg.value) { format = f }
+            else if TranscriptFormat(rawValue: arg.value.lowercased()) != nil {
+                return fail(action.tool == .transcribe ? "Le format des transcriptions se donne avec --format, pas \(arg.flag)."
+                                                       : "\(arg.flag) \(arg.value) s'utilise avec --action transcribe.")
+            } else { return fail("Format inconnu. Voir `forma formats`.") }
+        }
+        do { o.toolOptions = try WatchToolOptions.options(for: action.tool, cli: toolValues) } catch { return fail(error.localizedDescription) }
         guard let path else { return fail("Indiquez le dossier à surveiller.\n\n\(watchUsage)") }
         let url = canonical((path as NSString).expandingTildeInPath)
         guard url.isDirectory else { return fail("« \(path) » n'est pas un dossier.") }
