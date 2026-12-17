@@ -78,7 +78,7 @@ struct SlideshowRunner: ToolRunner {
                     throw ToolError("« \(url.lastPathComponent) » n'a pas pu être lue comme une vidéo.")
                 }
                 var start = 0.0, length = info.pictureDuration
-                if let trim = trims[url.path] {
+                if let trim = trims[SlideshowOptions.trimKey(position: n, path: url.path)] ?? trims[url.path] {
                     guard let t = trim.clamped(to: info.pictureDuration) else {
                         throw ToolError("La découpe de « \(url.lastPathComponent) » sort de la vidéo (\(MediaFormatting.shortSeconds(info.pictureDuration))).")
                     }
