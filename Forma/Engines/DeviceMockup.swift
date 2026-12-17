@@ -9,15 +9,17 @@ import ImageIO
 /// Compiles with `Forma/Shared` only (CoreGraphics and ImageIO), for the tests and the benchmarks.
 final class DeviceMockup: @unchecked Sendable {
     let url: URL
-    /// Size of the mockup in pixels (orientation applied).
+    /// Size of the mockup file in pixels (orientation applied), whatever size it was read at.
     let width: Int
     let height: Int
-    /// The mockup as it is drawn over the pictures (sRGB, premultiplied): a plain screen is transparent here.
+    /// The mockup as it is drawn over the pictures (sRGB, premultiplied): a plain screen is transparent here. At most
+    /// `maximumSide` pixels long, so maybe smaller than `width × height`.
     let image: CGImage
+    /// The screen, in pixels of the file (like the window's sheet and `--mockup-screen`).
     let screen: MockupScreen
     /// nil: the screen was set by hand.
     let fill: MockupScreenFill?
-    /// Where pictures show (DeviceGray, white = picture), covering `clipBounds` of the mockup.
+    /// Where pictures show (DeviceGray, white = picture), covering `clipBounds` of `image` (its pixels).
     let clip: CGImage
     let clipBounds: SlideshowRect
 
@@ -43,15 +45,22 @@ final class DeviceMockup: @unchecked Sendable {
 
     // MARK: Loading
 
-    /// Reads the mockup and finds its screen, or uses `manualScreen` (mockup pixels) when given.
+    /// Reads the mockup and finds its screen, or uses `manualScreen` (pixels of the file) when given. A mockup longer
+    /// than `maximumSide` is read smaller: the screen set by hand is brought to that size, and the screen returned is
+    /// always in pixels of the file.
     static func load(_ url: URL, manualScreen: MockupScreen? = nil) throws -> DeviceMockup {
-        let picture = try read(url)
+        let (picture, fileSize) = try read(url)
         let w = picture.width, h = picture.height
+        // Pixels of the picture read per pixel of the file (1, or less for a very large mockup).
+        let readScale = Double(w) / Double(max(1, fileSize.width))
         guard let ctx = rgbaContext(w, h) else { throw DeviceMockupError.unreadable(url.lastPathComponent) }
         ctx.draw(picture, in: CGRect(x: 0, y: 0, width: w, height: h))
 
         if let manualScreen {
-            guard let s = manualScreen.clamped(toWidth: w, height: h) else { throw DeviceMockupError.screenOutside(url.lastPathComponent) }
+            guard let fileScreen = manualScreen.clamped(toWidth: fileSize.width, height: fileSize.height),
+                  let s = (readScale == 1 ? fileScreen : resized(fileScreen, by: readScale)).clamped(toWidth: w, height: h) else {
+                throw DeviceMockupError.screenOutside(url.lastPathComponent)
+            }
             // Clear the rounded screen (whatever is drawn there), and clip pictures to it, 1 px larger.
             let r = flip(s.rect, height: h)
             ctx.saveGState()
@@ -68,7 +77,8 @@ final class DeviceMockup: @unchecked Sendable {
             gray.addPath(rounded(local.insetBy(dx: -1, dy: -1), s.cornerRadius + 1))
             gray.fillPath()
             guard let clip = gray.makeImage() else { throw DeviceMockupError.unreadable(url.lastPathComponent) }
-            return DeviceMockup(url: url, width: w, height: h, image: image, screen: s, fill: nil, clip: clip, clipBounds: bounds)
+            return DeviceMockup(url: url, width: fileSize.width, height: fileSize.height, image: image, screen: fileScreen, fill: nil,
+                                clip: clip, clipBounds: bounds)
         }
 
         let found = try detect(picture, full: ctx, name: url.lastPathComponent)
@@ -84,12 +94,15 @@ final class DeviceMockup: @unchecked Sendable {
             ctx.restoreGState()
         }
         guard let image = ctx.makeImage() else { throw DeviceMockupError.unreadable(url.lastPathComponent) }
+        // Detection pixels → pixels of the file.
         var s = d.screen
-        if scale != 1 {
-            let r = scaled(s.rect, by: 1 / scale, width: w, height: h)
-            s = MockupScreen(x: r.x, y: r.y, width: r.w, height: r.h, cornerRadius: (s.cornerRadius / scale).rounded())
+        let toFile = scale * readScale
+        if toFile != 1 {
+            let r = scaled(s.rect, by: 1 / toFile, width: fileSize.width, height: fileSize.height)
+            s = MockupScreen(x: r.x, y: r.y, width: r.w, height: r.h, cornerRadius: (s.cornerRadius / toFile).rounded())
         }
-        return DeviceMockup(url: url, width: w, height: h, image: image, screen: s, fill: d.fill, clip: clip, clipBounds: bounds)
+        return DeviceMockup(url: url, width: fileSize.width, height: fileSize.height, image: image, screen: s, fill: d.fill,
+                            clip: clip, clipBounds: bounds)
     }
 
     /// The screen of a mockup as the detector sees it, in the mockup's pixels (for the window: what was found).
@@ -130,8 +143,8 @@ final class DeviceMockup: @unchecked Sendable {
         return (d, scale)
     }
 
-    /// The mockup, upright, at most `maximumSide` pixels long.
-    private static func read(_ url: URL) throws -> CGImage {
+    /// The mockup, upright, at most `maximumSide` pixels long, and the size of the file (upright too).
+    private static func read(_ url: URL) throws -> (image: CGImage, fileSize: (width: Int, height: Int)) {
         let name = url.lastPathComponent
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               CGImageSourceGetCount(src) > 0,
@@ -143,7 +156,8 @@ final class DeviceMockup: @unchecked Sendable {
                                      kCGImageSourceThumbnailMaxPixelSize: min(max(w, h), maximumSide),
                                      kCGImageSourceShouldCacheImmediately: true]
         guard let image = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { throw DeviceMockupError.unreadable(name) }
-        return image
+        let turned = (props[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
+        return (image, turned ? (h, w) : (w, h))
     }
 
     // MARK: Drawing
@@ -156,7 +170,8 @@ final class DeviceMockup: @unchecked Sendable {
         let bodyRect = Self.flip(body, height: ch)
         layer.interpolationQuality = .high
         layer.draw(image, in: bodyRect)
-        let sx = Double(body.w) / Double(width), sy = Double(body.h) / Double(height)
+        // `clipBounds` is in pixels of `image`, which may be smaller than the file.
+        let sx = Double(body.w) / Double(image.width), sy = Double(body.h) / Double(image.height)
         let c = clipBounds
         let clipRect = CGRect(x: bodyRect.minX + Double(c.x) * sx, y: bodyRect.maxY - Double(c.y + c.h) * sy,
                               width: Double(c.w) * sx, height: Double(c.h) * sy)
@@ -201,6 +216,13 @@ final class DeviceMockup: @unchecked Sendable {
     private static func grown(_ r: SlideshowRect, by g: Int, width: Int, height: Int) -> SlideshowRect {
         let x0 = max(0, r.x - g), y0 = max(0, r.y - g)
         return SlideshowRect(x: x0, y: y0, w: min(width, r.x + r.w + g) - x0, h: min(height, r.y + r.h + g) - y0)
+    }
+
+    /// A screen of the file in pixels of the picture read smaller (`f` < 1), rounded outwards.
+    static func resized(_ s: MockupScreen, by f: Double) -> MockupScreen {
+        let x0 = Int((Double(s.x) * f).rounded(.down)), y0 = Int((Double(s.y) * f).rounded(.down))
+        let x1 = Int((Double(s.x + s.width) * f).rounded(.up)), y1 = Int((Double(s.y + s.height) * f).rounded(.up))
+        return MockupScreen(x: x0, y: y0, width: x1 - x0, height: y1 - y0, cornerRadius: (s.cornerRadius * f).rounded())
     }
 
     /// A rectangle of the reduced picture, back in the mockup's pixels (rounded outwards).
