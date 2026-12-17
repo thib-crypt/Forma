@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import PDFKit
+import ImageIO
 
 // MARK: - Preview of the kept area
 
@@ -31,14 +32,20 @@ final class CropAnalysis: @unchecked Sendable {
         let picture: CGImage
         let size: CGSize
         let isPDF: Bool
+        /// The file, when it is an animation: auto-trim and the smart anchor then look at every frame, as the crop does.
+        let animation: URL?
         var salient: CGRect??              // nil until computed
         var trims: [Int: CGRect?] = [:]    // by tolerance
 
-        init(picture: CGImage, size: CGSize, isPDF: Bool) {
+        init(picture: CGImage, size: CGSize, isPDF: Bool, animation: URL? = nil) {
             self.picture = picture
             self.size = size
             self.isPDF = isPDF
+            self.animation = animation
         }
+
+        /// Picture pixels per pixel of the file.
+        var scale: CGFloat { CGFloat(picture.width) / max(1, size.width) }
     }
 
     private let lock = NSLock()
@@ -105,7 +112,8 @@ final class CropAnalysis: @unchecked Sendable {
                 if let img = Cropper.render(page, dpi: dpi) { made = Entry(picture: img, size: size, isPDF: true) }
             }
         } else if let full = ImageToolIO.pixelSize(url), let loaded = try? ImageToolIO.load(url, maxSide: Self.side) {
-            made = Entry(picture: loaded.image, size: full, isPDF: false)
+            let animated = CGImageSourceCreateWithURL(url as CFURL, nil).map { ImageToolIO.frames($0) == .animation } ?? false
+            made = Entry(picture: loaded.image, size: full, isPDF: false, animation: animated ? url : nil)
         }
         guard let made else { return nil }
         lock.withLock {
@@ -119,7 +127,12 @@ final class CropAnalysis: @unchecked Sendable {
 
     private func salientRect(_ entry: Entry) -> CGRect? {
         if let s = lock.withLock({ entry.salient }) { return s }
-        let s = VisionTools.salientRect(entry.picture)
+        let s: CGRect?
+        if let url = entry.animation, let src = CGImageSourceCreateWithURL(url as CFURL, nil) {
+            s = Cropper.animationSalientRect(src, url: url).map { scaled($0, entry.scale) }
+        } else {
+            s = VisionTools.salientRect(entry.picture)
+        }
         lock.withLock { entry.salient = .some(s) }
         return s
     }
@@ -128,7 +141,9 @@ final class CropAnalysis: @unchecked Sendable {
     private func trimRect(_ entry: Entry, fuzz: Int, pixelsPerUnit: CGFloat) -> CGRect? {
         if let t = lock.withLock({ entry.trims[fuzz] }) { return t }
         var box: CGRect?
-        if let bmp = ImageToolIO.rgba(entry.picture) {
+        if let url = entry.animation, let src = CGImageSourceCreateWithURL(url as CFURL, nil) {
+            box = Cropper.animationTrimBox(src, url: url, fuzz: fuzz).map { scaled($0, entry.scale) }
+        } else if let bmp = ImageToolIO.rgba(entry.picture) {
             if entry.isPDF {
                 var gray = [UInt8](repeating: 255, count: bmp.width * bmp.height)
                 for i in 0..<gray.count {
