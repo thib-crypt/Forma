@@ -269,13 +269,52 @@ extension ToolNaming {
 
     /// `Livre - 01 - Titre`: the book's name, the chapter number on two digits (three past 99 chapters), the title.
     /// Characters a file name cannot hold are replaced; a chapter without a title is called « Chapitre n ».
-    static func chapter(book: String, number: Int, count: Int, title: String?) -> String {
+    /// `maxBytes`: the most the name may take (see `fileNameBytes`). A longer name loses the end of its title first,
+    /// then the end of the book's name, so the number always stays.
+    static func chapter(book: String, number: Int, count: Int, title: String?, maxBytes: Int = .max) -> String {
         let width = max(2, String(max(count, number)).count)
         let n = String(repeating: "0", count: max(0, width - String(number).count)) + String(number)
         var t = fileSafe(title ?? "")
         if t.isEmpty { t = "Chapitre \(number)" }
         if t.count > 120 { t = String(t.prefix(120)).trimmingCharacters(in: .whitespaces) }
-        return "\(fileSafe(book)) - \(n) - \(t)"
+        let b = fileSafe(book)
+        let name = "\(b) - \(n) - \(t)"
+        guard fileNameBytes(name) > maxBytes else { return name }
+        let room = maxBytes - fileNameBytes(" - \(n) - ")
+        // The book keeps what the title leaves, but at least half the room when both are long.
+        let bookRoom = min(fileNameBytes(b), max(room / 2, room - fileNameBytes(t)))
+        let shortBook = truncated(b, toBytes: bookRoom)
+        let shortTitle = truncated(t, toBytes: room - fileNameBytes(shortBook))
+        return "\(shortBook) - \(n) - \(shortTitle)"
+    }
+
+    /// Longest file name, in bytes: 255 on APFS, HFS+, exFAT and network shares.
+    static let maxFileNameBytes = 255
+    /// Room kept for the ` 2`, ` 3`… a result takes when its name is already used.
+    static let collisionReserve = " 9999".utf8.count
+
+    /// Size of `name` as the file system gets it: macOS hands names over decomposed (NFD), in UTF-8, so « é » takes
+    /// 3 bytes there (2 when composed) and an emoji 4. Counting this way keeps under every limit.
+    static func fileNameBytes(_ name: String) -> Int { name.decomposedStringWithCanonicalMapping.utf8.count }
+
+    /// `text` cut to at most `bytes` (counted as `fileNameBytes`), never inside a character: an accent stays with its
+    /// letter and an emoji stays whole. A cut text does not end on a space, a dot or a dash.
+    static func truncated(_ text: String, toBytes bytes: Int) -> String {
+        guard fileNameBytes(text) > bytes else { return text }
+        var out = "", used = 0
+        for c in text {
+            let n = fileNameBytes(String(c))
+            if used + n > bytes { break }
+            out.append(c)
+            used += n
+        }
+        while let last = out.last, last == " " || last == "." || last == "-" { out.removeLast() }
+        return out
+    }
+
+    /// The most bytes a base name may take so that `prefix + base + suffix + " 9999" + ".ext"` is a valid file name.
+    static func baseNameBudget(ext: String, around: String = "") -> Int {
+        maxFileNameBytes - collisionReserve - fileNameBytes(around) - (ext.isEmpty ? 0 : fileNameBytes(ext) + 1)
     }
 
     /// A text made safe for a file name: `/ \ : |` become a dash, `* ? " < >` and control characters go, spaces are
@@ -286,6 +325,8 @@ extension ToolNaming {
             switch scalar {
             case "/", "\\", ":", "|": out += "-"
             case "*", "?", "\"", "<", ">": continue
+            // Joiners hold emoji sequences (👨‍👩‍👧) and some scripts together: kept.
+            case "\u{200C}", "\u{200D}": out.unicodeScalars.append(scalar)
             default:
                 if CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar) {
                     out += " "
