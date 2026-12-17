@@ -174,6 +174,24 @@ enum YtDlpProgressParser {
     }
 }
 
+// MARK: - Progress rate
+
+/// Lets progress through at most once every `interval` seconds, plus the last step. A fast download reads thousands of
+/// chunks a second (the transcription model is 574 MB): one update to the main thread for each would flood it.
+struct ProgressGate: Sendable {
+    let interval: TimeInterval
+    private var last: Date?
+
+    init(interval: TimeInterval = 0.1) { self.interval = interval }
+
+    /// True when an update at `now` goes through. `final`: the last step, always let through.
+    mutating func allows(at now: Date = Date(), final: Bool = false) -> Bool {
+        if !final, let last, now.timeIntervalSince(last) < interval { return false }
+        last = now
+        return true
+    }
+}
+
 // MARK: - Errors
 
 /// Why a download failed, read from yt-dlp's messages, in French.

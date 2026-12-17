@@ -322,3 +322,26 @@ struct DownloadWorkspaceTests {
         #expect(free(["m4a"]) == "Live")
     }
 }
+
+@Suite("Téléchargements · rythme de la progression")
+struct ProgressGateTests {
+    @Test func atMostTenUpdatesASecondAndAlwaysTheLast() {
+        var gate = ProgressGate(interval: 0.1)
+        let t0 = Date(timeIntervalSinceReferenceDate: 1_000)
+        // 1 000 chunks over one second: about ten updates, not a thousand.
+        var sent = 0
+        for i in 0..<1_000 where gate.allows(at: t0.addingTimeInterval(Double(i) / 1_000)) { sent += 1 }
+        #expect(sent >= 9 && sent <= 11)
+        // The last step goes through even right after another one.
+        let last = gate.allows(at: t0.addingTimeInterval(1.0001), final: true)
+        let tooSoon = gate.allows(at: t0.addingTimeInterval(1.001))
+        let later = gate.allows(at: t0.addingTimeInterval(1.2))
+        #expect(last && !tooSoon && later)
+    }
+
+    @Test func theFirstUpdateGoesThrough() {
+        var gate = ProgressGate()
+        let first = gate.allows()
+        #expect(first)
+    }
+}

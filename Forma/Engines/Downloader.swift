@@ -439,6 +439,8 @@ enum VideoDownloader {
         private var current: Int64 = 0
         private var currentTotal: Int64?
         private(set) var finalFile: String?
+        /// yt-dlp prints a progress line per chunk: at most ten a second reach the window (and the main thread).
+        private var gate = ProgressGate()
 
         init(estimate: Int64?) { self.estimate = estimate }
 
@@ -452,6 +454,7 @@ enum VideoDownloader {
                         completed += total ?? downloaded
                         current = 0
                     }
+                    guard gate.allows(final: finished) else { return nil }
                     let done = completed + current
                     let whole = max(estimate ?? 0, completed + (currentTotal ?? 0), done)
                     let fraction = whole > 0 ? min(0.99, Double(done) / Double(whole)) : nil
