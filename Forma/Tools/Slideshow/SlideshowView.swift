@@ -97,6 +97,7 @@ private struct SlideshowRow: View {
         var parts: [String] = []
         if let m = item.media {
             parts.append("\(m.width) × \(m.height)")
+            if m.isHDR { parts.append("HDR") }
             if let t = item.trim {
                 parts.append("\(MediaFormatting.shortSeconds(t.start)) → \(MediaFormatting.shortSeconds(t.end)) (\(MediaFormatting.shortSeconds(t.duration)))")
             } else {
@@ -237,7 +238,7 @@ struct SlideshowBar: View {
 
     /// The frame the current options give with the files listed now.
     private var canvas: CGSize {
-        let sizes = store.items.compactMap { i in i.media.map { CGSize(width: $0.width, height: $0.height) } ?? i.pixelSize }
+        let sizes = store.items.compactMap { i in i.media.map { CGSize(width: $0.displayWidth, height: $0.displayHeight) } ?? i.pixelSize }
         let ratio = SlideshowGeometry.ratio(options.aspect, customW: options.customAspectWidth, customH: options.customAspectHeight, sizes: sizes)
         let largest = sizes.max { $0.width * $0.height < $1.width * $1.height } ?? CGSize(width: 1920, height: 1080)
         return SlideshowGeometry.canvas(ratio: ratio, resolution: options.resolution, largest: largest, marginPercent: options.marginPercent)

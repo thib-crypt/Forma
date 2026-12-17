@@ -123,6 +123,7 @@ enum MediaTools {
             parts.append("\(m.width) × \(m.height)")
             if m.fps > 0 { parts.append("\(MediaFormatting.fpsLabel(m.fps)) im/s") }
             parts.append(ConcatPlanner.codecLabel(m.videoCodec))
+            if m.isHDR { parts.append("HDR") }
             if !m.hasAudio { parts.append("sans son") }
         } else if m.hasAudio {
             parts.append(ConcatPlanner.codecLabel(m.audioCodec))

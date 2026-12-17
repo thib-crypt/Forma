@@ -123,15 +123,18 @@ struct MediaConcatBar: View {
                 : "Lecture des fichiers…"
         case .copy?:
             return isVideo
-                ? "Mêmes codec, définition et cadence : les flux sont copiés tels quels. Rien n'est perdu et c'est presque instantané."
-                : "Mêmes codec, fréquence et canaux : les flux sont copiés tels quels. Rien n'est perdu et c'est presque instantané."
+                ? "Mêmes codec, réglages, définition et cadence : les flux sont copiés tels quels. Rien n'est perdu et c'est presque instantané."
+                : "Mêmes codec, réglages, fréquence et canaux : les flux sont copiés tels quels. Rien n'est perdu et c'est presque instantané."
         case .reencode(let why)?:
-            if isVideo, let first = store.items.first?.media {
-                return "Les clips diffèrent : \(why). Chacun est mis au format du premier (\(first.width) × \(first.height), "
+            let infos = store.items.compactMap(\.media)
+            if isVideo, let first = infos.first {
+                let hdr = infos.contains(where: \.needsSDRConversion) ? " Les couleurs HDR sont converties en SDR (BT.709)." : ""
+                return "Raison : \(why). Chaque clip est mis au format du premier (\(first.displayWidth) × \(first.displayHeight), "
                     + "\(MediaFormatting.fpsLabel(first.fps > 0 ? first.fps : 30)) im/s), avec des bandes si besoin, son en 48 kHz stéréo, "
-                    + "puis encodé en \(finalExt.uppercased())."
+                    + "puis encodé en \(finalExt.uppercased()).\(hdr)"
             }
-            return "Les fichiers diffèrent : \(why). Tout est converti en \(finalExt.uppercased())."
+            let lossless = AudioReencoding.keepsEverything(ext: finalExt, inputs: infos) ? ", sans perte" : ""
+            return "Raison : \(why). Tout est converti en \(finalExt.uppercased())\(lossless)."
         }
     }
 }
