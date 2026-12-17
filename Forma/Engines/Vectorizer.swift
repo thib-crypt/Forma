@@ -27,7 +27,9 @@ enum Vectorizer {
         let loaded = try ImageToolIO.load(input)
         let png = OutputResolver.tempURL(ext: "png", near: output)
         defer { try? FileManager.default.removeItem(at: png) }
-        try ImageToolIO.write(loaded.image, type: UTType.png.identifier, to: png)
+        // vtracer reads the numbers of the pixels and ignores the colour profile, and the SVG it writes is read as sRGB:
+        // the image goes to sRGB first, or a Display P3 capture would come out duller.
+        try ImageToolIO.write(sRGB8(loaded.image) ?? loaded.image, type: UTType.png.identifier, to: png)
         let r = try await ProcessRunner.run(exe.path, VectorizeOptions.arguments(input: png.path, output: output.path, style: style),
                                             timeout: 1800)
         try Task.checkCancellation()
@@ -36,5 +38,19 @@ enum Vectorizer {
             throw ToolError("La vectorisation a échoué\(last.isEmpty ? "." : " : \(last.prefix(200))")")
         }
         return CGSize(width: loaded.image.width, height: loaded.image.height)
+    }
+
+    /// The image converted to sRGB, 8 bits a channel (Core Graphics does the colour conversion). An image already in
+    /// sRGB at 8 bits is returned as it is.
+    static func sRGB8(_ image: CGImage) -> CGImage? {
+        guard let srgb = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        if image.bitsPerComponent == 8, image.colorSpace?.name == CGColorSpace.sRGB { return image }
+        let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        let info = (opaque ? CGImageAlphaInfo.noneSkipLast : CGImageAlphaInfo.premultipliedLast).rawValue
+        guard let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: srgb, bitmapInfo: info) else { return nil }
+        ctx.interpolationQuality = .none
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return ctx.makeImage()
     }
 }
