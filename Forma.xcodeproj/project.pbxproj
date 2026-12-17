@@ -221,6 +221,7 @@
 		BC3093DC59702E7720AD3593 /* SplitChaptersOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 232C7F44AA367CA832962787 /* SplitChaptersOptions.swift */; };
 		C0FF305D014DA4EE7D2E113A /* ImageToolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BF85E636C0E8D98137FB9E7 /* ImageToolTests.swift */; };
 		C206E12BB9ABA1B3FB1546FE /* FileDownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC23627C9CFD828C45F247B0 /* FileDownloader.swift */; };
+		C41F2A3FC497451069FCDD41 /* ImageToolFixTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD12774FADBF64896EE0A81E /* ImageToolFixTests.swift */; };
 		C42AA0384BA8218F682B995E /* IconMaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = E068838C5B1AEDA1320306BE /* IconMaker.swift */; };
 		C5A347777ED9EEB6A59F0025 /* RecipeSteps.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFDD231AE53CF6C6C56A880B /* RecipeSteps.swift */; };
 		C630AD2B93B050C69541D5F3 /* ParitySettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D20343BE43CA842A4FA4EBA /* ParitySettings.swift */; };
@@ -487,6 +488,7 @@
 		CB0F3BD23203BCA7A76D2FAA /* SplitPDFView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitPDFView.swift; sourceTree = "<group>"; };
 		CC23627C9CFD828C45F247B0 /* FileDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileDownloader.swift; sourceTree = "<group>"; };
 		CC2F478499EB36551B1B1B8B /* CropView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CropView.swift; sourceTree = "<group>"; };
+		CD12774FADBF64896EE0A81E /* ImageToolFixTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageToolFixTests.swift; sourceTree = "<group>"; };
 		CE7698D8E5EF2108EA67BDD5 /* Clipboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Clipboard.swift; sourceTree = "<group>"; };
 		CEBF023E129FBDEE960549E4 /* MenuBuilder+Tools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MenuBuilder+Tools.swift"; sourceTree = "<group>"; };
 		CF368242F8BD58768B3B21E8 /* FormaShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = FormaShare.entitlements; sourceTree = "<group>"; };
@@ -795,6 +797,7 @@
 				3DFF80D8E91FD4B44551C788 /* DownloadTests.swift */,
 				C506C38E83EDE0C7B9B7BDD6 /* DropTests.swift */,
 				A450555FCD23AAC8516E9BD8 /* ExternalRequestTests.swift */,
+				CD12774FADBF64896EE0A81E /* ImageToolFixTests.swift */,
 				8BF85E636C0E8D98137FB9E7 /* ImageToolTests.swift */,
 				D0C7B6557E31AF0546141B4F /* MediaToolTests.swift */,
 				C6E7EC070538A9B047A98D8A /* MenuBuilderTests.swift */,
@@ -1209,6 +1212,7 @@
 				10AAA14EE7841594B23C4152 /* FileVersion.swift in Sources */,
 				9805F3A5F1F9A35AA850CC6F /* Formats.swift in Sources */,
 				FAF4AD3621D94D35496EAA04 /* GroupContainer.swift in Sources */,
+				C41F2A3FC497451069FCDD41 /* ImageToolFixTests.swift in Sources */,
 				C0FF305D014DA4EE7D2E113A /* ImageToolTests.swift in Sources */,
 				A559C2A8F8A64E14D374D648 /* ImageToolTypes.swift in Sources */,
 				6C4A1D03FBB1D4B8F5DE12B9 /* JSONValue.swift in Sources */,

@@ -16,7 +16,7 @@ struct CropRunner: ToolRunner {
                 throw ToolError("« \(input.lastPathComponent) » n'est ni une image ni un PDF.")
             }
             let isPDF = cls == .pdf
-            let ext = ToolNaming.croppedExtension(input)
+            let ext = isPDF ? "pdf" : Cropper.outputExtension(input)
             let dest = try ctx.destination(base: ToolNaming.cropped(input), ext: ext, near: input)
             let temp = ctx.temporary(for: dest)
             defer { ctx.cleanUp() }
@@ -37,7 +37,8 @@ struct CropRunner: ToolRunner {
                 : "\(Int(s.width)) × \(Int(s.height)) px"
         }
         var parts: [String] = []
-        if pdf { parts.append("\(r.pages) page\(r.pages > 1 ? "s" : "")") }
+        if pdf || r.pages > 1 { parts.append("\(r.pages) page\(r.pages > 1 ? "s" : "")") }
+        if r.frames > 1 { parts.append("\(r.frames) images") }
         parts.append("\(dims(r.size)) → \(dims(r.cropped))")
         switch o.mode {
         case .aspectRatio: parts.append("\(o.ratio) · \(o.anchor.label.lowercased())")

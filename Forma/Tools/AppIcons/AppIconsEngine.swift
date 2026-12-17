@@ -1,14 +1,16 @@
 import Foundation
 
 /// Icônes d'app: one image → a folder `<name> (icônes d'app)` next to it, holding `AppIcon.icns`, `AppIcon.ico` and
-/// `AppIcon.appiconset` (the formats chosen). With an output folder (CLI `-o`), the icons go straight into it.
+/// `AppIcon.appiconset` (the formats chosen). Only when the CLI asks (`forma app-icons <image> -o <dossier>`) do the
+/// icons go straight into the output folder; the other callers with an output folder (watched folders, the Finder, the
+/// Share menu) keep one folder per image, named after it.
 struct AppIconsRunner: ToolRunner {
     static let tool = ToolID.appIcons
     static var defaults: AppIconsOptions { AppIconsOptions() }
 
     func run(_ inputs: [URL], _ o: AppIconsOptions, _ ctx: ToolContext) async throws -> [URL] {
         guard o.hasTarget else { throw ToolError("Choisissez au moins un format d'icône (macOS, Windows ou iOS).") }
-        let direct = ctx.outputOverride != nil && inputs.count == 1
+        let direct = o.writesIntoOutputFolder(hasOutputFolder: ctx.outputOverride != nil, inputs: inputs.count)
         return try await PerInputRun.each(inputs, ctx) { input, progress in
             let started = Date()
             let loaded = try ImageToolIO.load(input)
