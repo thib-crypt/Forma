@@ -183,6 +183,103 @@ enum CropGeometry {
     }
 
     static func normalized(_ rotation: Int) -> Int { ((rotation % 360) + 360) % 360 }
+
+    /// Whether a PDF annotation counts as ink for the trim of its page: what a reader shows on the page (a signature,
+    /// a note, a stamp, a shape, a form field…). Links (invisible areas), the pop-up windows of notes (shown only once
+    /// opened) and hidden annotations do not.
+    static func annotationCountsAsInk(type: String?, hidden: Bool) -> Bool {
+        guard !hidden else { return false }
+        guard let t = type?.lowercased() else { return true }
+        return t != "link" && t != "popup"
+    }
+}
+
+// MARK: - Files with several images
+
+/// What the images of a file with several images are, from its type (as ImageIO names it) and the dictionaries of its
+/// file-level properties. Decides how the image tools read it: Rogner keeps every frame or page, the others take the
+/// main image.
+enum ImageFrames: Equatable, Sendable {
+    /// One picture: a single image, or a container whose other images are not part of it (only the main one counts).
+    case single
+    /// Frames of an animation (GIF, APNG, animated WebP, HEIC and AVIF sequences): one canvas, frames of its size.
+    case animation
+    /// Pages of a document (multi-page TIFF): each one a picture of its own, maybe of its own size.
+    case pages
+    /// The same picture at several sizes (.icns, .ico): only the largest counts.
+    case sizes
+
+    static func kind(type: String?, count: Int, fileKeys: Set<String> = []) -> ImageFrames {
+        guard count > 1, let type else { return .single }
+        switch type {
+        case "com.compuserve.gif", "public.png", "org.webmproject.webp", "public.heics", "public.avis":
+            return .animation
+        case "public.heic", "public.heif", "public.avif":
+            return fileKeys.contains("{HEICS}") || fileKeys.contains("{AVIS}") ? .animation : .single
+        case "public.tiff":
+            return .pages
+        case "com.apple.icns", "com.microsoft.ico", "com.microsoft.cur":
+            return .sizes
+        default:
+            return .single
+        }
+    }
+
+    /// The type to write a cropped animation in: GIF and HEIC sequences stay as they are, the others become APNG
+    /// (ImageIO cannot write animated WebP or AVIF).
+    static func animationWriterType(forExtension ext: String) -> String {
+        switch ext.lowercased() {
+        case "gif": "com.compuserve.gif"
+        case "heic", "heics", "heif": "public.heics"
+        default: "public.png"
+        }
+    }
+}
+
+/// Delays and loops of an animation, carried from the format read to the format written. GIF, APNG, animated WebP and
+/// HEIC/AVIF sequences use the same names, each in its own dictionary, and a writer only reads its own: without this, an
+/// animated WebP cropped to APNG plays at 0.1 s a frame.
+enum AnimationTiming {
+    /// ImageIO's animation dictionaries (`kCGImagePropertyGIFDictionary`…), as ImageIO names them.
+    static let dictionaries = ["{GIF}", "{PNG}", "{WebP}", "{HEICS}", "{AVIS}"]
+    static let frameKeys = ["DelayTime", "UnclampedDelayTime"]
+    static let loopKey = "LoopCount"
+
+    /// The dictionary a writer reads its timing from.
+    static func dictionary(forWriter type: String) -> String? {
+        switch type {
+        case "com.compuserve.gif": "{GIF}"
+        case "public.png": "{PNG}"
+        case "public.heics": "{HEICS}"
+        default: nil
+        }
+    }
+
+    /// Properties of one frame for the writer: the source frame's, without its size, its delays in the writer's
+    /// dictionary.
+    static func frame(_ source: [String: Any], writer type: String) -> [String: Any] {
+        var p = source
+        p["PixelWidth"] = nil
+        p["PixelHeight"] = nil
+        guard let target = dictionary(forWriter: type) else { return p }
+        var timing = p[target] as? [String: Any] ?? [:]
+        for d in dictionaries where d != target {
+            guard let other = p.removeValue(forKey: d) as? [String: Any] else { continue }
+            for k in frameKeys where timing[k] == nil { timing[k] = other[k] }
+        }
+        if !timing.isEmpty { p[target] = timing }
+        return p
+    }
+
+    /// Properties of the whole file for the writer: the loop count only, in the writer's dictionary. The source's
+    /// canvas size and frame list no longer apply once cropped.
+    static func file(_ source: [String: Any], writer type: String) -> [String: Any] {
+        guard let target = dictionary(forWriter: type) else { return [:] }
+        for d in [target] + dictionaries {
+            if let loops = (source[d] as? [String: Any])?[loopKey] { return [target: [loopKey: loops]] }
+        }
+        return [:]
+    }
 }
 
 // MARK: - Edge detection (auto-trim)
@@ -509,8 +606,8 @@ extension ToolNaming {
     static func croppedExtension(_ input: URL) -> String {
         let ext = input.pathExtension.lowercased()
         if ext == "pdf" { return "pdf" }
-        let map = ["jpg": "jpg", "jpeg": "jpg", "jpe": "jpg", "png": "png", "heic": "heic", "heif": "heic", "tif": "tiff",
-                   "tiff": "tiff", "gif": "gif", "bmp": "bmp", "avif": "avif", "jp2": "jp2"]
+        let map = ["jpg": "jpg", "jpeg": "jpg", "jpe": "jpg", "png": "png", "heic": "heic", "heif": "heic", "heics": "heics",
+                   "tif": "tiff", "tiff": "tiff", "gif": "gif", "bmp": "bmp", "avif": "avif", "jp2": "jp2"]
         return map[ext] ?? "png"
     }
 }
