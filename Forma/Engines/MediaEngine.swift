@@ -16,6 +16,8 @@ enum MediaEngine {
         var near: URL
         /// Subtitles attached to this video in Convertir: they replace the sidecar file and its burn setting.
         var subtitle: SubtitleAttachment? = nil
+        /// The copy of the subtitles that ffmpeg reads (`subtitleCopy`), set by `process` for the time of the job.
+        var subtitleCopy: URL? = nil
 
         /// Burned into the picture: the row's own choice, else Réglages › Vidéo.
         var burnsSubtitles: Bool { subtitle?.burn ?? video.burnSubtitles }
@@ -82,6 +84,10 @@ enum MediaEngine {
         if job.format.kind == .audio && info.audioCodec == nil && job.inputKind == .video {
             throw ToolError("Cette vidéo n'a pas de piste audio à extraire.")
         }
+        // ffmpeg reads a UTF-8 copy of the subtitles under a plain name, removed whatever happens (stop included).
+        var job = job
+        job.subtitleCopy = try subtitleCopy(job)
+        defer { if let copy = job.subtitleCopy { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) } }
         let out = OutputResolver.tempURL(ext: job.format.ext, near: job.near)
         let duration = max(0.01, effectiveDuration(info.duration, job.video))
 
@@ -139,7 +145,7 @@ enum MediaEngine {
         guard let c = container, ok[c]?.contains(vcodec) == true else { return nil }
         var args = ["-hide_banner", "-nostdin", "-y", "-progress", "pipe:1", "-nostats", "-i", job.input.path]
         // A subtitle track (the row's, else the sidecar file) goes in as is: the streams are still copied.
-        let softSub = subtitleFile(job).flatMap { url in softSubtitleCodec(container: c).map { (url, $0) } }
+        let softSub = subtitleInput(job).flatMap { url in softSubtitleCodec(container: c).map { (url, $0) } }
         if let softSub { args += ["-i", softSub.0.path] }
         args += ["-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy"]
         let audioOK: [String: Set<String>] = ["mp4": ["aac", "mp3", "alac", "ac3", "eac3", "opus", "flac"], "mov": ["aac", "mp3", "alac", "pcm_s16le", "pcm_s24le", "ac3"],
@@ -158,6 +164,46 @@ enum MediaEngine {
     /// The subtitles of a video: those attached to its row, else the sidecar file (movie.srt / movie.vtt / movie.fr.srt …).
     static func subtitleFile(_ job: Job) -> URL? {
         job.subtitle?.url ?? (job.video.autoAttachSubtitles ? sidecarSubtitle(for: job.input) : nil)
+    }
+
+    /// What ffmpeg reads: the copy made by `process`, else the file itself (arguments built only to be looked at).
+    static func subtitleInput(_ job: Job) -> URL? {
+        job.subtitleCopy ?? subtitleFile(job)
+    }
+
+    /// The subtitles of a video output, ready for ffmpeg: read in any encoding and written as UTF-8 under a plain name
+    /// (`subtitles.srt`) in a new temporary folder, so neither an accented line nor the user's path ("L'été.srt",
+    /// "a=b", "c:d") can trip ffmpeg. A track of a trimmed or faster video is retimed to follow it (SRT and WebVTT);
+    /// ASS and SSA cannot be, so they are refused as a track there. Nil when the output takes no subtitles. The caller
+    /// removes the folder.
+    static func subtitleCopy(_ job: Job) throws -> URL? {
+        guard case .video(let container, _, _, _) = job.format.writer, let source = subtitleFile(job) else { return nil }
+        let v = job.video
+        let ext = source.pathExtension.lowercased()
+        let retime = !job.burnsSubtitles && softSubtitleCodec(container: container) != nil
+            && SubtitleFile.needsRetiming(start: v.trimStart, end: v.trimEnd, speed: v.playbackSpeed)
+        if retime && (ext == "ass" || ext == "ssa") {
+            throw ToolError("Les sous-titres « \(source.lastPathComponent) » (\(ext.uppercased())) ne peuvent pas suivre une découpe ou un changement de vitesse en piste séparée. Incrustez-les dans l'image (options de la vidéo, ou Réglages › Vidéo), ou retirez la découpe et la vitesse.")
+        }
+        let data: Data
+        do { data = try Data(contentsOf: source) } catch {
+            throw ToolError("Impossible de lire les sous-titres « \(source.lastPathComponent) » : \(error.localizedDescription)")
+        }
+        var text = SubtitleFile.decode(data).text
+        if retime {
+            text = SubtitleFile.retime(text, vtt: ext == "vtt", start: v.trimStart ?? 0, end: v.trimEnd, speed: v.playbackSpeed)
+        }
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("forma-subtitles-\(UUID().uuidString)", isDirectory: true)
+        let copy = folder.appendingPathComponent(SubtitleFile.copyName(for: source))
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try text.write(to: copy, atomically: false, encoding: .utf8)
+        } catch {
+            try? fm.removeItem(at: folder)
+            throw ToolError("Impossible de préparer les sous-titres « \(source.lastPathComponent) » : \(error.localizedDescription)")
+        }
+        return copy
     }
 
     /// The text codec of a subtitle track in a container, nil when it has none.
@@ -219,7 +265,7 @@ enum MediaEngine {
             return a
 
         case .video(let container, let forcedV, let forcedA, let extra):
-            let sub = subtitleFile(job)
+            let sub = subtitleInput(job)
             let burn = job.burnsSubtitles
             var subInput: Int?
             if let sub, !burn { a += ["-i", sub.path]; subInput = inputCount; inputCount += 1 }
@@ -237,7 +283,7 @@ enum MediaEngine {
                 let shift = job.video.trimStart.flatMap { $0 > 0 ? $0 : nil }
                 if let shift { vf.append(String(format: "setpts=PTS+%.3f/TB", shift)) }
                 let style = ["srt", "vtt"].contains(sub.pathExtension.lowercased()) ? ":force_style='\(job.video.subtitleStyle.forceStyle)'" : ""
-                vf.append("subtitles='\(sub.path.replacingOccurrences(of: "'", with: "\\'"))'" + style)
+                vf.append("subtitles=filename=\(SubtitleFile.filterValue(sub.path))" + style)
                 if shift != nil { vf.append("setpts=PTS-STARTPTS") }
             }
             if let h = job.video.resolution.height, info.height > h { vf.append("scale=-2:\(h):flags=lanczos") }
