@@ -251,6 +251,32 @@ struct YtDlpVersion: Comparable, CustomStringConvertible, Sendable {
         description = t
     }
 
+    /// The release day (yt-dlp numbers its versions by date), in UTC.
+    var releaseDate: Date? {
+        guard components.count >= 3, components[0] >= 2000, (1...12).contains(components[1]), (1...31).contains(components[2]) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
+        return calendar.date(from: DateComponents(year: components[0], month: components[1], day: components[2]))
+    }
+
+    /// Released more than `days` ago. Sites change often, and an old yt-dlp fails on some of them: the window
+    /// suggests an update (no network needed, the version is a date).
+    func isOutdated(now: Date = Date(), days: Int = 60) -> Bool {
+        guard let date = releaseDate else { return false }
+        return now.timeIntervalSince(date) > Double(days) * 86_400
+    }
+
+    /// Which yt-dlp to use among `versions` (Forma's copy listed first): the newest. The first wins a tie, and one
+    /// that gave no version loses to any that did (a broken copy). nil when the list is empty.
+    static func newest(_ versions: [YtDlpVersion?]) -> Int? {
+        var best: Int?
+        for (i, v) in versions.enumerated() {
+            guard let b = best else { best = i; continue }
+            if let v, versions[b].map({ v > $0 }) ?? true { best = i }
+        }
+        return best
+    }
+
     static func < (a: YtDlpVersion, b: YtDlpVersion) -> Bool {
         for (x, y) in zip(a.components, b.components) where x != y { return x < y }
         return a.components.count < b.components.count

@@ -68,8 +68,13 @@ final class DownloadStore {
     var lastOutputs: [URL] = []
 
     var tool: ToolState = .unknown
-    /// Result of the last install or update ("yt-dlp mis à jour : …").
+    /// Result of the last install or update ("yt-dlp mis à jour : …"), or why it failed.
     var toolMessage: String?
+    var toolMessageIsError = false
+    /// Forma's own copy, when installed. It may not be the one in use: a newer Homebrew or PATH copy wins.
+    var managed: YtDlpBinary?
+    /// True while an update replaces a yt-dlp that worked.
+    var isUpdatingTool = false
     var jsRuntime: String?
 
     @ObservationIgnored private var runTask: Task<Void, Never>?
@@ -84,35 +89,62 @@ final class DownloadStore {
 
     // MARK: yt-dlp
 
-    /// Looks for yt-dlp (and a JavaScript engine) once, or again after an install.
+    /// Looks for yt-dlp (and a JavaScript engine) once, or again when asked (« Rechercher yt-dlp à nouveau »).
     func checkTool(force: Bool = false) {
         guard force || tool == .unknown else { return }
+        if case .installing = tool { return }
         tool = .checking
         jsRuntime = YtDlp.jsRuntime()?.name
         Task {
-            let found = await YtDlp.locate()
+            let all = await YtDlp.survey()
             if case .installing = tool { return }
-            tool = found.map(ToolState.ready) ?? .missing
+            managed = all.first { $0.source == .managed }
+            tool = YtDlp.best(of: all).map(ToolState.ready) ?? .missing
             readPending()
         }
     }
 
-    /// Installs Forma's copy of yt-dlp, or updates it.
+    /// The bar's yt-dlp menu can install or update Forma's copy (not while links download).
+    var canUpdateTool: Bool {
+        if case .ready = tool { return !isRunning }
+        return false
+    }
+
+    /// Installs Forma's copy of yt-dlp, or updates it. The newest yt-dlp of the Mac is then used: Forma's fresh copy,
+    /// unless Homebrew or the PATH has a newer one. When an update fails, the yt-dlp that worked stays in use.
     func installTool() {
         if case .installing = tool { return }
+        guard !isRunning else { return }
+        let previous = binary
+        isUpdatingTool = previous != nil
         tool = .installing(0)
         toolMessage = nil
+        toolMessageIsError = false
         Task {
             do {
                 let result = try await YtDlp.installOrUpdate { p in
                     Task { @MainActor in if case .installing = DownloadStore.shared.tool { DownloadStore.shared.tool = .installing(p) } }
                 }
-                toolMessage = result.message
-                tool = .unknown
-                checkTool()
+                let all = await YtDlp.survey()
+                managed = all.first { $0.source == .managed }
+                let used = YtDlp.best(of: all)
+                var message = result.message
+                if let used, used.source != .managed {
+                    message += " Forma garde \(used.source.owner) (\(used.version?.description ?? "?")), plus récent."
+                }
+                toolMessage = message
+                tool = used.map(ToolState.ready) ?? .missing
             } catch {
-                tool = .failed(error.localizedDescription)
+                if let previous {
+                    tool = .ready(previous)
+                    toolMessage = "Mise à jour de yt-dlp impossible : \(error.localizedDescription)"
+                    toolMessageIsError = true
+                } else {
+                    tool = .failed(error.localizedDescription)
+                }
             }
+            isUpdatingTool = false
+            readPending()
         }
     }
 

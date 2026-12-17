@@ -89,6 +89,33 @@ struct YtDlpArgumentTests {
         #expect(b.description == "2024.11.18")
     }
 
+    @Test func outdatedVersionsAreDatedWithoutTheNetwork() {
+        let utc = TimeZone(identifier: "UTC")!
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = utc
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 17))!
+        let old = YtDlpVersion("2024.11.18")!
+        #expect(old.releaseDate == calendar.date(from: DateComponents(year: 2024, month: 11, day: 18)))
+        #expect(old.isOutdated(now: now))
+        #expect(!YtDlpVersion("2026.12.12")!.isOutdated(now: now))
+        #expect(!YtDlpVersion("2026.11.01.232453")!.isOutdated(now: now))
+        #expect(YtDlpVersion("2026.10.01")!.isOutdated(now: now))
+        #expect(YtDlpVersion("1.2.3")?.releaseDate == nil)
+        #expect(YtDlpVersion("1.2.3")?.isOutdated(now: now) == false)
+    }
+
+    @Test func theNewestYtDlpIsUsedFormasCopyWinsATie() {
+        let managed = YtDlpVersion("2026.12.12"), path = YtDlpVersion("2024.11.18"), brew = YtDlpVersion("2026.12.13")
+        #expect(YtDlpVersion.newest([managed, path]) == 0)
+        #expect(YtDlpVersion.newest([managed, brew, path]) == 1)
+        #expect(YtDlpVersion.newest([YtDlpVersion("2026.12.12"), YtDlpVersion("2026.12.12")]) == 0)
+        // Forma's copy gave no version (broken): a working one is used instead.
+        #expect(YtDlpVersion.newest([nil, path]) == 1)
+        #expect(YtDlpVersion.newest([nil]) == 0)
+        #expect(YtDlpVersion.newest([]) == nil)
+        #expect(YtDlpVersion.newest([path, nil]) == 0)
+    }
+
     @Test func checksumsListing() {
         let sums = """
         b5d1b1a6c7a2f0f0b3b98a1c9d3e2f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e  yt-dlp

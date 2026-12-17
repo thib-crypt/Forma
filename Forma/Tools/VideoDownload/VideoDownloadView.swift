@@ -97,7 +97,8 @@ struct VideoDownloadEmptyState: View {
 
 // MARK: - yt-dlp banner
 
-/// Shown above the list when yt-dlp is missing, being installed, or failed to install; and once after an update.
+/// Shown above the list when yt-dlp is missing, being installed, or failed to install; and once after an install or
+/// an update (or why the update failed).
 struct YtDlpBanner: View {
     private var store: DownloadStore { DownloadStore.shared }
 
@@ -109,26 +110,33 @@ struct YtDlpBanner: View {
                     Button("Installer yt-dlp") { store.installTool() }.buttonStyle(.glassProminent)
                 }
             case .installing(let p):
-                banner(symbol: "arrow.down.circle", text: "Installation de yt-dlp…") {
+                banner(symbol: "arrow.down.circle", text: store.isUpdatingTool ? "Mise à jour de yt-dlp…" : "Installation de yt-dlp…") {
                     ProgressView(value: p).frame(width: 120)
                 }
             case .failed(let message):
                 banner(symbol: "exclamationmark.triangle", text: message, tint: .orange) {
                     Button("Réessayer") { store.installTool() }
                 }
+            case .ready where store.toolMessage != nil:
+                messageBanner
             case .ready where store.jsRuntime == nil && !store.items.isEmpty:
                 banner(symbol: "exclamationmark.triangle",
                        text: "Aucun moteur JavaScript (deno, node ou bun) : certaines vidéos YouTube peuvent manquer de qualités. « brew install deno » règle cela.",
                        tint: .orange) { EmptyView() }
             default:
-                if let message = store.toolMessage {
-                    banner(symbol: "checkmark.circle", text: message, tint: .green) {
-                        Button("OK") { store.toolMessage = nil }
-                    }
-                }
+                messageBanner
             }
         }
         .animation(.smooth(duration: 0.2), value: store.tool)
+    }
+
+    @ViewBuilder private var messageBanner: some View {
+        if let message = store.toolMessage {
+            banner(symbol: store.toolMessageIsError ? "exclamationmark.triangle" : "checkmark.circle", text: message,
+                   tint: store.toolMessageIsError ? .orange : .green) {
+                Button("OK") { store.toolMessage = nil }
+            }
+        }
     }
 
     private func banner<Trailing: View>(symbol: String, text: String, tint: Color = .accentColor,
@@ -142,6 +150,50 @@ struct YtDlpBanner: View {
         .padding(.horizontal, 14).padding(.vertical, 10)
         .glassEffect(.regular, in: .rect(cornerRadius: 14, style: .continuous))
         .padding(.horizontal, 14).padding(.top, 10)
+    }
+}
+
+// MARK: - yt-dlp in use
+
+/// The yt-dlp in use, discreetly at the end of the bar's first line: version, origin, and a menu to install or update
+/// Forma's copy. The newest yt-dlp of the Mac is used (Forma's copy wins a tie), so an update of Forma's copy takes
+/// over from an older Homebrew or PATH one.
+struct YtDlpMenu: View {
+    private var store: DownloadStore { DownloadStore.shared }
+
+    var body: some View {
+        if case .ready(let binary) = store.tool {
+            let version = binary.version?.description ?? "?"
+            let outdated = binary.version?.isOutdated() ?? false
+            Menu {
+                Section("yt-dlp \(version) · \(binary.source.label)") {
+                    Text(binary.path)
+                    if let managed = store.managed, managed != binary {
+                        Text("Copie de Forma : \(managed.version?.description ?? "version inconnue"), moins récente")
+                    }
+                    if outdated {
+                        Text("Plus de deux mois : si des vidéos échouent, mettez à jour.")
+                    }
+                }
+                Divider()
+                Button(store.managed == nil ? "Installer la copie de Forma" : "Mettre à jour la copie de Forma",
+                       systemImage: "arrow.down.circle") { store.installTool() }
+                    .disabled(!store.canUpdateTool)
+                Button("Rechercher yt-dlp à nouveau", systemImage: "arrow.clockwise") { store.checkTool(force: true) }
+                    .disabled(store.isRunning)
+            } label: {
+                Label("yt-dlp \(version)", systemImage: outdated ? "exclamationmark.circle" : "shippingbox")
+                    .labelStyle(.titleAndIcon)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.borderless)
+            .fixedSize()
+            .font(.caption)
+            .foregroundStyle(outdated ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+            .help(outdated
+                  ? "yt-dlp \(version) (\(binary.source.label)) a plus de deux mois. Mettre à jour la copie de Forma la fait passer en premier."
+                  : "yt-dlp \(version) (\(binary.source.label)). Forma prend le yt-dlp le plus récent de ce Mac ; à version égale, sa propre copie.")
+        }
     }
 }
 
@@ -393,6 +445,7 @@ struct VideoDownloadBar: View {
                 .fixedSize()
                 .disabled(!prefs.prefs.tools.videoDownload.includeTranscript || store.isRunning)
                 Spacer(minLength: 0)
+                YtDlpMenu()
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)

@@ -19,6 +19,14 @@ struct YtDlpBinary: Equatable, Sendable {
             case .path: "PATH"
             }
         }
+        /// For sentences: « Forma garde celui de Homebrew ».
+        var owner: String {
+            switch self {
+            case .managed: "la copie de Forma"
+            case .homebrew: "celui de Homebrew"
+            case .path: "celui du PATH"
+            }
+        }
     }
     var path: String
     var version: YtDlpVersion?
@@ -77,21 +85,24 @@ enum YtDlp {
         return YtDlpVersion(String(decoding: r.stdout, as: UTF8.self))
     }
 
-    /// The newest yt-dlp on this Mac (Forma's copy wins a tie). nil when there is none.
-    static func locate() async -> YtDlpBinary? {
-        var best: YtDlpBinary?
+    /// Every yt-dlp on this Mac that answers `--version`, Forma's copy first (listed even when it does not answer).
+    static func survey() async -> [YtDlpBinary] {
+        var found: [YtDlpBinary] = []
         for (path, source) in candidates() {
             let v = await version(at: path)
             guard v != nil || source == .managed else { continue }
-            let b = YtDlpBinary(path: path, version: v, source: source)
-            if let current = best {
-                if let v, let cv = current.version, v > cv { best = b }
-            } else {
-                best = b
-            }
+            found.append(YtDlpBinary(path: path, version: v, source: source))
         }
-        return best
+        return found
     }
+
+    /// The one to use: the newest (Forma's copy wins a tie; a copy that gave no version loses to one that did).
+    static func best(of binaries: [YtDlpBinary]) -> YtDlpBinary? {
+        YtDlpVersion.newest(binaries.map(\.version)).map { binaries[$0] }
+    }
+
+    /// The newest yt-dlp on this Mac (Forma's copy wins a tie). nil when there is none.
+    static func locate() async -> YtDlpBinary? { best(of: await survey()) }
 
     /// Forma's copy, if installed.
     static func managed() async -> YtDlpBinary? {
