@@ -127,6 +127,8 @@ extension CLI {
             guard Vectorizer.isAvailable else { fputs("✗ \(Vectorizer.unavailableMessage)\n", stderr); return CLIExitCode.toolMissing.rawValue }
             options = try? JSONEncoder().encode(vector)
         case .appIcons:
+            // `-o <dossier>` with one image: the icons go straight into that folder (the CLI only; see AppIconsOptions).
+            icons.intoOutputFolder = io.output != nil && files.count == 1
             if !iconTargets.isEmpty {
                 icons.macOS = iconTargets.contains("--macos")
                 icons.windows = iconTargets.contains("--windows")

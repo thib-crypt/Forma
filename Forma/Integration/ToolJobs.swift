@@ -48,7 +48,7 @@ enum ToolJobs {
 
     /// Option keys that only make sense for one run of the window (a typed file name, a password): never taken from
     /// the saved options of a background job.
-    static let perRunKeys: Set<String> = ["outputName", "password"]
+    static let perRunKeys: Set<String> = ["outputName", "password", "intoOutputFolder"]
 
     /// Expands folders (disk I/O: call off the main thread for big folders).
     static func plan(_ r: ExternalRequest, prefs: Preferences, trusted: Bool = true) throws -> ToolJobPlan {

@@ -421,8 +421,17 @@ struct AppIconsOptions: Codable, Equatable, Sendable {
     var windows = true
     var iOS = true
     var shape: AppIconShape = .none
+    /// The icons go straight into the output folder, without their `<name> (icônes d'app)` folder. Only the CLI asks
+    /// for it (`forma app-icons <image> -o <dossier>`): watched folders, the Finder and the Share menu also give an
+    /// output folder, and there each image keeps its own folder.
+    var intoOutputFolder = false
 
     var hasTarget: Bool { macOS || windows || iOS }
+
+    /// Whether a run writes the icons straight into the output folder: asked, with an output folder, for one image.
+    func writesIntoOutputFolder(hasOutputFolder: Bool, inputs: Int) -> Bool {
+        intoOutputFolder && hasOutputFolder && inputs == 1
+    }
     var targetsLabel: String {
         let names = [macOS ? "macOS" : nil, windows ? "Windows" : nil, iOS ? "iOS" : nil].compactMap { $0 }
         return names.isEmpty ? "Aucun format" : names.joined(separator: ", ")

@@ -129,6 +129,18 @@ struct AnimationTimingTests {
 
 @Suite("Outils image · agrandir, icônes, couleurs, PDF")
 struct ImageToolReviewFixTests {
+    @Test func iconsGoIntoTheOutputFolderOnlyWhenAsked() throws {
+        var o = AppIconsOptions()
+        #expect(!o.intoOutputFolder)
+        // A watched folder, the Finder or the Share menu: an output folder, one image, not asked.
+        #expect(!o.writesIntoOutputFolder(hasOutputFolder: true, inputs: 1))
+        o.intoOutputFolder = true
+        #expect(o.writesIntoOutputFolder(hasOutputFolder: true, inputs: 1))
+        #expect(!o.writesIntoOutputFolder(hasOutputFolder: false, inputs: 1))
+        #expect(!o.writesIntoOutputFolder(hasOutputFolder: true, inputs: 2))
+        #expect(try JSONDecoder().decode(AppIconsOptions.self, from: JSONEncoder().encode(o)) == o)
+    }
+
     @Test func pdfAnnotationsThatCountAsInk() {
         for shown in ["Square", "FreeText", "Ink", "Stamp", "Widget", "Text", "Highlight", "Circle"] {
             #expect(CropGeometry.annotationCountsAsInk(type: shown, hidden: false))
