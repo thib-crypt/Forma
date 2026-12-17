@@ -170,6 +170,16 @@ struct ImageToolReviewFixTests {
         #expect(try JSONDecoder().decode(AppIconsOptions.self, from: JSONEncoder().encode(o)) == o)
     }
 
+    @Test func backgroundColourIsNormalised() {
+        for typed in ["0x00FF00", "00ff00", "#00FF00", "#0f0", " 0X00ff00 "] {
+            #expect(HexColor.normalized(typed) == "#00FF00")
+        }
+        #expect(HexColor.normalized("#0x00FF00") == nil)   // what the CLI used to store
+        var o = RemoveBackgroundOptions()
+        o.background = HexColor.normalized("0x00FF00") ?? ""
+        #expect(o.backgroundRGB?.g == 1)
+    }
+
     @Test func pdfAnnotationsThatCountAsInk() {
         for shown in ["Square", "FreeText", "Ink", "Stamp", "Widget", "Text", "Highlight", "Circle"] {
             #expect(CropGeometry.annotationCountsAsInk(type: shown, hidden: false))
@@ -180,4 +190,17 @@ struct ImageToolReviewFixTests {
         #expect(CropGeometry.annotationCountsAsInk(type: nil, hidden: false))
     }
 
+    @Test func imageToolsRefuseWhatOnlyImageMagickReads() {
+        let tools: [ToolID] = [.crop, .removeBackground, .vectorize, .appIcons]
+        for name in ["logo.svg", "logo.svgz", "a.qoi", "a.xcf", "a.psb"] {
+            let url = URL(fileURLWithPath: "/tmp/\(name)")
+            for t in tools { #expect(!t.takes(url), "\(t.rawValue) prend \(name)") }
+            #expect(ToolID.convert.takes(url))
+        }
+        #expect(ToolID.upscale.takes(URL(fileURLWithPath: "/tmp/logo.svg")))   // the pipeline reads it with ImageMagick
+        for name in ["a.png", "a.heic", "a.jpg", "a.webp", "a.tiff", "a.gif", "a.dng"] {
+            for t in tools { #expect(t.takes(URL(fileURLWithPath: "/tmp/\(name)"))) }
+        }
+        #expect(ToolID.crop.takes(URL(fileURLWithPath: "/tmp/a.pdf")))
+    }
 }

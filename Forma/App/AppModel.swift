@@ -539,6 +539,10 @@ struct ToolSuggestion: Equatable {
     var message: String {
         let n = files.count
         let what = n == 1 ? "1 fichier ignoré" : "\(n) fichiers ignorés"
+        // Images in a format the tool does not read (SVG, formats only ImageMagick reads): Convertir makes them PNG.
+        if refusedBy.accepts.contains(.image), files.allSatisfy({ FileDetection.classify($0).mediaKind == .image }) {
+            return "\(what) : \(refusedBy.label) ne lit pas ce format d'image. Convertissez-\(n == 1 ? "le" : "les") d'abord en PNG."
+        }
         let takes: String = switch refusedBy.accepts {
         case [.image]: "ne prend que des images"
         case [.audio]: "ne prend que de l'audio"

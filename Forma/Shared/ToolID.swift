@@ -150,6 +150,8 @@ enum ToolID: String, CaseIterable, Codable, Identifiable, Sendable {
         guard let kind = input.mediaKind else { return accepts == Set(MediaKind.allCases) }
         if takesPDFOnly { return input == .pdf }
         if self == .crop, kind == .document { return input == .pdf }   // images and PDF, not PostScript
+        // These tools read images with macOS only: not SVG, nor the formats only ImageMagick reads (QOI, XCF, PSB…).
+        if [.crop, .removeBackground, .vectorize, .appIcons].contains(self), input == .svg || input == .exotic { return false }
         return accepts.contains(kind)
     }
 

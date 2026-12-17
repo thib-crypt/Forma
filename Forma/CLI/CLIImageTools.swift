@@ -74,8 +74,8 @@ extension CLI {
             case "--crop", "--crop-to-subject":
                 cutout.cropToSubject = true
             case "--background", "--bg":
-                guard let v = value(), HexColor.parse(v) != nil else { return usageError("--background attend une couleur #RRGGBB.") }
-                cutout.background = v.hasPrefix("#") ? v : "#" + v
+                guard let v = value(), let color = HexColor.normalized(v) else { return usageError("--background attend une couleur #RRGGBB.") }
+                cutout.background = color   // "#RRGGBB" whatever was typed (00FF00, 0x00FF00, #0f0…)
             case "--format", "-f":
                 guard let v = value()?.lowercased(), let f = CutoutFormat(rawValue: v) else { return usageError("--format attend png ou heic.") }
                 cutout.format = f
