@@ -131,3 +131,101 @@ struct WatchRulesTests {
         #expect(ByteSizeText.kilobytes("3 To") == nil)
     }
 }
+
+@Suite("Dossiers surveillés · « Supprimer les originaux » de la 1.x")
+struct WatchOriginalsMigrationTests {
+    /// Two folders as Forma 1.5 saved them (no `options`), in preferences with or without the 2.0 `tools` key.
+    func stored(globalDelete: Bool?, v2: Bool = false, extraFolder: String? = nil) throws -> [String: Any] {
+        let output = globalDelete.map { #","deleteOriginals":\#($0)"# } ?? ""
+        let folders = [
+            #"{"id":"6F1C2B9E-0D7A-4C1F-9E55-2B7C1D3E4F50","path":"/Users/moi/Scans","enabled":true,"mode":"compress","imageTarget":"WEBP","videoTarget":"MP4","audioTarget":"M4A","includeSubfolders":false,"processExisting":false,"outputSubfolder":"Forma","processedCount":12}"#,
+            #"{"id":"0B3D9A11-5E2C-4B8D-A6F7-8C9D0E1F2A3B","path":"/Users/moi/Captures","enabled":false,"mode":"convert","imageTarget":"JPEG","videoTarget":"MP4","audioTarget":"M4A","officeTarget":"PDFDOC","includeSubfolders":true,"processExisting":true,"outputSubfolder":"Convertis","processedCount":0}"#,
+        ] + (extraFolder.map { [$0] } ?? [])
+        let json = #"{"processing":{"output":{"destination":"alongside","replaceOriginals":false\#(output)}},"lastMode":"compress","watchedFolders":[\#(folders.joined(separator: ","))]\#(v2 ? #","tools":{"upscaleFactor":4}"# : "")}"#
+        return try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+    }
+
+    func canonical(_ value: Any?) throws -> Data { try JSONSerialization.data(withJSONObject: try #require(value), options: [.sortedKeys]) }
+
+    /// The watched folders, and the global output settings (the other upgrades may add keys elsewhere).
+    func watched(_ p: [String: Any]) throws -> Data { try canonical(p["watchedFolders"]) }
+    func output(_ p: [String: Any]) throws -> Data { try canonical((p["processing"] as? [String: Any])?["output"]) }
+
+    func folderOptions(_ p: [String: Any]) throws -> [WatchedFolderOptions?] {
+        let folders = try #require(p["watchedFolders"] as? [[String: Any]])
+        return try folders.map { f in
+            guard let o = f["options"] else { return nil }
+            return try JSONDecoder().decode(WatchedFolderOptions.self, from: JSONSerialization.data(withJSONObject: o))
+        }
+    }
+
+    @Test("1.x, réglage global actif : chaque dossier met ses originaux à la Corbeille, le reste ne change pas")
+    func legacyOn() throws {
+        let before = try stored(globalDelete: true)
+        let up = PreferencesMigration.upgrade(before)
+        let options = try folderOptions(up)
+        #expect(options.count == 2)
+        for o in options {
+            let o = try #require(o)
+            #expect(o.deleteOriginals)
+            #expect(o.schemaVersion == 1)
+            // Everything else keeps the 1.x behaviour.
+            var expected = WatchedFolderOptions(); expected.schemaVersion = 1; expected.deleteOriginals = true
+            #expect(o == expected)
+        }
+        // The folders' own fields and the global setting stay as they were.
+        var stripped = up
+        stripped["watchedFolders"] = (up["watchedFolders"] as? [[String: Any]])?.map { f in var f = f; f["options"] = nil; return f }
+        #expect(try watched(stripped) == watched(before))
+        #expect(try output(up) == output(before))
+    }
+
+    @Test("1.x, réglage global inactif ou absent : rien ne change")
+    func legacyOff() throws {
+        for global in [false, nil] as [Bool?] {
+            let before = try stored(globalDelete: global)
+            let up = PreferencesMigration.upgrade(before)
+            #expect(try watched(up) == watched(before))
+            #expect(try folderOptions(up).allSatisfy { $0 == nil })
+        }
+    }
+
+    @Test("Préférences de la 2.0 : jamais touchées, même avec le réglage global actif")
+    func version2() throws {
+        let own = #"{"id":"9A8B7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C6D","path":"/Users/moi/Web","mode":"compress","imageTarget":"WEBP","videoTarget":"MP4","audioTarget":"M4A","includeSubfolders":false,"processExisting":false,"outputSubfolder":"Forma","processedCount":0,"enabled":true,"options":{"schemaVersion":2,"deleteOriginals":false,"prefix":"web-"}}"#
+        let before = try stored(globalDelete: true, v2: true, extraFolder: own)
+        let up = PreferencesMigration.upgrade(before)
+        #expect(try watched(up) == watched(before))
+        #expect(try folderOptions(up)[0] == nil && folderOptions(up)[2]?.deleteOriginals == false)
+    }
+
+    @Test("1.x : un dossier qui a déjà ses options garde son choix")
+    func legacyWithOwnFolder() throws {
+        let own = #"{"id":"9A8B7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C6D","path":"/Users/moi/Web","mode":"compress","imageTarget":"WEBP","videoTarget":"MP4","audioTarget":"M4A","includeSubfolders":false,"processExisting":false,"outputSubfolder":"Forma","processedCount":0,"enabled":true,"options":{"schemaVersion":2,"deleteOriginals":false}}"#
+        let up = PreferencesMigration.upgrade(try stored(globalDelete: true, extraFolder: own))
+        let options = try folderOptions(up)
+        #expect(options[0]?.deleteOriginals == true && options[1]?.deleteOriginals == true)
+        #expect(options[2]?.deleteOriginals == false)
+        #expect(options[2]?.schemaVersion == 2)
+    }
+
+    @Test("Deuxième passage : rien ne change")
+    func idempotent() throws {
+        for global in [true, false, nil] as [Bool?] {
+            for v2 in [false, true] {
+                let once = PreferencesMigration.upgrade(try stored(globalDelete: global, v2: v2))
+                let twice = PreferencesMigration.upgrade(once)
+                #expect(try canonical(twice) == canonical(once))
+            }
+        }
+        // Once the folder was set by hand in 2.0 (here: originals kept) and the 2.0 preferences saved, nothing undoes it.
+        var once = PreferencesMigration.upgrade(try stored(globalDelete: true))
+        var folders = try #require(once["watchedFolders"] as? [[String: Any]])
+        folders[0]["options"] = ["schemaVersion": 2, "deleteOriginals": false] as [String: Any]
+        once["watchedFolders"] = folders
+        once["tools"] = ["upscaleFactor": 4]
+        let again = PreferencesMigration.upgrade(once)
+        #expect(try folderOptions(again)[0]?.deleteOriginals == false)
+        #expect(try canonical(again) == canonical(once))
+    }
+}

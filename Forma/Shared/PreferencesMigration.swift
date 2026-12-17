@@ -22,7 +22,22 @@ enum PreferencesMigration {
             }
             p["scheduledJobs"] = jobs
         }
+        migrateWatchedFolderOriginals(&p)
         return p
+    }
+
+    /// Forma ≤ 1.5: watched folders followed the global « Supprimer les originaux » (`processing.output.deleteOriginals`).
+    /// Forma 2.0 gives each folder its own (`options.deleteOriginals`, off by default). In preferences written by 1.x
+    /// (no `tools` key), each folder without options of its own gets the global setting, so it keeps doing what it did.
+    /// A folder that has options (set in 2.0) is never touched, and once 2.0 has saved the preferences this no longer runs.
+    static func migrateWatchedFolderOriginals(_ p: inout [String: Any]) {
+        guard p["tools"] == nil, var folders = p["watchedFolders"] as? [[String: Any]],
+              let output = (p["processing"] as? [String: Any])?["output"] as? [String: Any],
+              output["deleteOriginals"] as? Bool == true else { return }
+        for i in folders.indices where folders[i]["options"] == nil || folders[i]["options"] is NSNull {
+            folders[i]["options"] = ["schemaVersion": 1, "deleteOriginals": true] as [String: Any]
+        }
+        p["watchedFolders"] = folders
     }
 
     /// Forma ≤ 1.5 had one watermark inside the image settings. Forma 2.0 keeps a library in the processing settings
