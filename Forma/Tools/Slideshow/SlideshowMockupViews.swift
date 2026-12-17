@@ -21,9 +21,11 @@ final class MockupInspector {
     private(set) var key: String?
     private(set) var state: State = .reading
 
+    /// The device is part of the key: choosing « Maquette » again in the menu (same file, same screen) starts the
+    /// reading that was skipped while the device was something else.
     static func key(_ o: SlideshowOptions) -> String {
         let s = o.mockupScreen.map { "\($0.x),\($0.y),\($0.width),\($0.height),\($0.cornerRadius)" } ?? "auto"
-        return "\(o.mockupPath)|\(s)"
+        return "\(o.device.rawValue)|\(o.mockupPath)|\(s)"
     }
 
     /// The state for these options, or nil while it has not been read for them.
