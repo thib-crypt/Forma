@@ -3,19 +3,23 @@ import AVFoundation
 import CoreMedia
 import NaturalLanguage
 import Speech
+import os
 
 // « Transcrire »: the audio of a file (audio or video, read by AVFoundation) → timed words. Two backends:
 // - « Rapide »: Apple's SpeechAnalyzer / SpeechTranscriber (macOS 26), language models managed by the system
 //   (AssetInventory). No language detection there: « Automatique » transcribes a short trial in the system's language
 //   and in English, checks the text with NLLanguageRecognizer, and switches if needed.
 // - « Haute qualité »: whisper.cpp (WhisperEngine.swift), the model downloaded once (TranscriptionModels.swift).
-// Compiles on its own with swiftc (with Forma/Shared) for measurements.
+// Files AVFoundation does not open (MKV, WebM, AVI…) are read through ffmpeg first (`ReadableSound`).
+// Compiles on its own with swiftc (with Forma/Shared and Core/Tools.swift) for measurements.
 
 enum TranscriptionError: LocalizedError, Equatable {
     case noAudio(String)
     case unreadable(String, String)
     case unsupportedLanguage(String)
-    case languageNotDetected
+    /// With the language the text seems to be in when its model is not installed yet (« Automatique » only tries
+    /// installed languages).
+    case languageNotDetected(String?)
     case modelInstallFailed(String)
     case whisperMissing
     case modelMissing
@@ -27,12 +31,25 @@ enum TranscriptionError: LocalizedError, Equatable {
         case .unreadable(let name, let detail): "Impossible de lire le son de « \(name) »\(detail.isEmpty ? "" : " : \(detail)")."
         case .unsupportedLanguage(let code):
             "« Rapide » ne connaît pas le \(TranscriptionLanguages.name(code).lowercased()). Passez en « Haute qualité » (99 langues)."
-        case .languageNotDetected:
+        case .languageNotDetected(nil):
             "Langue non reconnue parmi celles de « Rapide ». Choisissez la langue dans les options, ou passez en « Haute qualité »."
+        case .languageNotDetected(let code?):
+            "La langue semble être : \(TranscriptionLanguages.name(code).lowercased()). Son modèle n'est pas encore installé : choisissez « \(TranscriptionLanguages.name(code)) » dans les options, il s'installera une fois pour toutes."
         case .modelInstallFailed(let detail): "Le modèle de langue d'Apple n'a pas pu s'installer : \(detail)"
         case .whisperMissing: "whisper-cli n'est pas installé. Dans le Terminal : brew install whisper-cpp"
         case .modelMissing: "Le modèle « Haute qualité » n'est pas sur ce Mac. Téléchargez-le depuis l'outil Transcrire."
         case .whisperFailed(let detail): "La transcription s'est arrêtée sur une erreur : \(detail)"
+        }
+    }
+}
+
+extension TranscriptionError {
+    /// The same error, about `name` when it was about `temporary` (the sound decoded from it by ffmpeg).
+    func about(_ name: String, insteadOf temporary: String) -> TranscriptionError {
+        switch self {
+        case .noAudio(let n) where n == temporary: .noAudio(name)
+        case .unreadable(let n, let detail) where n == temporary: .unreadable(name, detail)
+        default: self
         }
     }
 }
@@ -119,12 +136,27 @@ final class AudioPCMReader: @unchecked Sendable {
 
     func cancel() { lock.withLock { finish() } }
 
-    /// Duration of the audio track of `url` (nil when there is none).
-    static func audioDuration(_ url: URL) async -> Double? {
+    /// Length of the sound of `url`: read by AVFoundation, else by ffprobe (MKV, WebM…). Throws `noAudio` when the
+    /// file has no audio stream at all, `unreadable` when it cannot be read.
+    static func audioDuration(_ url: URL) async throws -> Double {
         let asset = AVURLAsset(url: url)
-        guard let tracks = try? await asset.loadTracks(withMediaType: .audio), !tracks.isEmpty else { return nil }
-        let d = (try? await asset.load(.duration).seconds) ?? 0
-        return d.isFinite ? d : 0
+        if let tracks = try? await asset.loadTracks(withMediaType: .audio), !tracks.isEmpty {
+            let d = (try? await asset.load(.duration).seconds) ?? 0
+            return d.isFinite ? d : 0
+        }
+        return try await FFSound.probe(url)
+    }
+
+    /// AVFoundation opens the file and can decode its first audio track.
+    static func avFoundationReads(_ url: URL) async -> Bool {
+        let asset = AVURLAsset(url: url)
+        guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
+              let reader = try? AVAssetReader(asset: asset) else { return false }
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
+        guard reader.canAdd(output) else { return false }
+        reader.add(output)
+        defer { reader.cancelReading() }
+        return reader.startReading()
     }
 
     /// Writes the audio of `url` as a 16 kHz mono 16-bit WAV (what whisper.cpp reads).
@@ -140,6 +172,85 @@ final class AudioPCMReader: @unchecked Sendable {
         }
         if shouldStop() { throw CancellationError() }
         return reader.duration
+    }
+}
+
+// MARK: - Sound AVFoundation does not open
+
+/// The sound of a file in a form AVFoundation reads. AVFoundation opens neither MKV nor WebM (nor AVI, MPEG-TS…):
+/// when ffprobe sees an audio stream in them, ffmpeg decodes it into a temporary 16 kHz mono WAV — what both
+/// transcribers use anyway —, padded with silence where its timestamps say so, so the times stay those of the file.
+struct ReadableSound: Sendable {
+    /// The file itself, or the temporary WAV.
+    let url: URL
+    /// The temporary folder of the WAV, removed by `discard()`.
+    let temporary: URL?
+
+    func discard() {
+        if let temporary { try? FileManager.default.removeItem(at: temporary) }
+    }
+
+    /// `progress`: 0…1 while ffmpeg decodes (only for the files AVFoundation does not open).
+    static func prepare(_ url: URL, progress: @escaping @Sendable (Double) -> Void = { _ in },
+                        shouldStop: @escaping @Sendable () -> Bool = { false }) async throws -> ReadableSound {
+        if await AudioPCMReader.avFoundationReads(url) { return ReadableSound(url: url, temporary: nil) }
+        let name = url.lastPathComponent
+        let duration = try await FFSound.probe(url)      // no audio stream, or not readable at all: says so
+        guard let ffmpeg = Tool.ffmpeg.path else {
+            throw TranscriptionError.unreadable(name, "macOS ne lit pas ce format ; installez FFmpeg (brew install ffmpeg)")
+        }
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("forma-sound-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let wav = folder.appendingPathComponent("sound.wav")
+        let args = ["-hide_banner", "-nostdin", "-y", "-v", "error", "-progress", "pipe:1", "-nostats", "-i", url.path,
+                    "-map", "0:a:0", "-vn", "-sn", "-dn", "-af", "aresample=async=1:first_pts=0",
+                    "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav", wav.path]
+        let result: ProcessRunner.Result
+        do {
+            result = try await ProcessRunner.run(ffmpeg, args, timeout: max(1800, duration)) { line in
+                if line.hasPrefix("out_time_us="), duration > 0, let us = Double(line.dropFirst(12)) {
+                    progress(min(1, us / 1_000_000 / duration))
+                }
+            }
+        } catch {
+            try? fm.removeItem(at: folder)
+            if shouldStop() || error is CancellationError { throw CancellationError() }
+            throw TranscriptionError.unreadable(name, error.localizedDescription)
+        }
+        if shouldStop() || Task.isCancelled {
+            try? fm.removeItem(at: folder)
+            throw CancellationError()
+        }
+        guard result.status == 0, wav.fileSize > 44 else {
+            try? fm.removeItem(at: folder)
+            let detail = result.stderr.split(whereSeparator: \.isNewline).last.map { String($0.prefix(200)) } ?? ""
+            throw TranscriptionError.unreadable(name, detail.isEmpty ? "FFmpeg n'a pas pu décoder le son" : detail)
+        }
+        progress(1)
+        return ReadableSound(url: wav, temporary: folder)
+    }
+}
+
+/// ffprobe's view of a file's sound.
+enum FFSound {
+    /// The length of the file's sound. Throws `noAudio` when it has no audio stream, `unreadable` when ffprobe cannot
+    /// read it (or is missing: then nothing tells a silent file from an unreadable one).
+    static func probe(_ url: URL) async throws -> Double {
+        let name = url.lastPathComponent
+        guard let ffprobe = Tool.ffprobe.path else {
+            throw TranscriptionError.unreadable(name, "macOS ne lit pas ce format ; installez FFmpeg (brew install ffmpeg)")
+        }
+        let r = try await ProcessRunner.run(ffprobe, ["-v", "error", "-select_streams", "a", "-show_entries",
+                                                      "stream=index,duration:format=duration", "-of", "json", url.path],
+                                            timeout: 60)
+        guard r.status == 0, let json = try? JSONSerialization.jsonObject(with: r.stdout) as? [String: Any] else {
+            throw TranscriptionError.unreadable(name, "fichier abîmé ou format inconnu")
+        }
+        guard let stream = (json["streams"] as? [[String: Any]])?.first else { throw TranscriptionError.noAudio(name) }
+        let format = json["format"] as? [String: Any]
+        let d = Double(stream["duration"] as? String ?? "") ?? Double(format?["duration"] as? String ?? "") ?? 0
+        return d.isFinite && d > 0 ? d : 0
     }
 }
 
@@ -170,9 +281,24 @@ enum AppleTranscriber {
         return await SpeechTranscriber.supportedLocales.first { $0.language.languageCode?.identifier == code }
     }
 
-    /// Installs the language model if the system does not have it yet (a one-time download by macOS).
-    static func ensureAssets(_ module: SpeechTranscriber, progress: (@Sendable (Double) -> Void)?) async throws {
+    /// The model of this language is installed for Forma (reserved and on this Mac): « Automatique » tries it
+    /// without installing anything.
+    static func isInstalled(_ code: String) async -> Bool {
+        guard let locale = await locale(for: code) else { return false }
+        let module = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange])
+        return await AssetInventory.status(forModules: [module]) == .installed
+    }
+
+    /// Installs the language model if the system does not have it yet (a one-time download by macOS). At the limit of
+    /// reserved languages, the one Forma used least recently gives its place first.
+    static func ensureAssets(_ module: SpeechTranscriber, locale: Locale, progress: (@Sendable (Double) -> Void)?) async throws {
         do {
+            // A language that needs a place of its own (not reserved yet; an unsupported one would fail anyway).
+            if await AssetInventory.status(forModules: [module]) == .supported {
+                let others = SpeechLanguageUse.inUse.subtracting([SpeechReservations.key(locale)])
+                await SpeechReservations.makeRoom(for: locale, in: AppleAssetInventory(), lastUse: SpeechLanguageUse.load(),
+                                                  inUse: others)
+            }
             guard let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) else { return }
             let watcher = Task {
                 while !Task.isCancelled {
@@ -223,11 +349,14 @@ enum AppleTranscriber {
                         onPhase: @escaping @Sendable (Phase) -> Void, shouldStop: @escaping @Sendable () -> Bool) async throws -> Run {
         let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [],
                                             attributeOptions: confidence ? [.audioTimeRange, .transcriptionConfidence] : [.audioTimeRange])
+        SpeechLanguageUse.begin(locale)
+        defer { SpeechLanguageUse.end(locale) }
         if range == nil {
-            try await ensureAssets(transcriber) { onPhase(Phase(label: "Installation du modèle de langue…", fraction: $0)) }
+            try await ensureAssets(transcriber, locale: locale) { onPhase(Phase(label: "Installation du modèle de langue…", fraction: $0)) }
         } else {
-            try await ensureAssets(transcriber, progress: nil)
+            try await ensureAssets(transcriber, locale: locale, progress: nil)
         }
+        SpeechLanguageUse.note(locale)
         if shouldStop() { throw CancellationError() }
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
             throw TranscriptionError.modelInstallFailed("aucun format audio compatible")
@@ -291,15 +420,19 @@ enum AppleTranscriber {
     /// « Automatique »: 20 s of the file (taken a little after the start, past any jingle) transcribed in the Mac's
     /// language and in English; the text of each is checked with NLLanguageRecognizer. The language that both reads
     /// as itself and has the higher recognition confidence wins; a third language that the text clearly is gets one
-    /// trial of its own.
+    /// trial of its own. Only languages already installed are tried (a trial never downloads a model nor takes one
+    /// of the app's few reserved places), except the Mac's language on first use, when none is installed.
     static func detectLocale(_ url: URL, onPhase: @escaping @Sendable (Phase) -> Void,
                              shouldStop: @escaping @Sendable () -> Bool) async throws -> Locale {
-        guard let duration = await AudioPCMReader.audioDuration(url) else { throw TranscriptionError.noAudio(url.lastPathComponent) }
+        let duration = try await AudioPCMReader.audioDuration(url)
         let supported = await supportedLanguages()
         let system = Locale.preferredLanguages.first.flatMap { Locale(identifier: $0).language.languageCode?.identifier } ?? "en"
-        var candidates = [system, "en"].filter { supported.contains($0) }
-        candidates = candidates.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
-        guard !candidates.isEmpty else { throw TranscriptionError.languageNotDetected }
+        var installed = Set<String>()
+        for code in Set([system, "en"]) where supported.contains(code) {
+            if await isInstalled(code) { installed.insert(code) }
+        }
+        let candidates = SpeechReservations.trialLanguages(system: system, supported: supported, installed: installed)
+        guard !candidates.isEmpty else { throw TranscriptionError.languageNotDetected(nil) }
 
         let windows = trialWindows(duration: duration)
         var trials: [String: Trial] = [:]
@@ -324,7 +457,10 @@ enum AppleTranscriber {
             guard let (lang, p) = t.dominant, p >= 0.6, lang != t.code, supported.contains(lang) else { return nil }
             return lang
         }).subtracting(trials.keys)
-        for code in others { _ = try await trial(code) }
+        var notInstalled: String?
+        for code in others.sorted() {
+            if await isInstalled(code) { _ = try await trial(code) } else if notInstalled == nil { notInstalled = code }
+        }
 
         if trials.values.allSatisfy({ $0.wordCount == 0 }) {
             // Nothing heard in the trial windows: the full pass will tell whether there is speech at all.
@@ -334,7 +470,7 @@ enum AppleTranscriber {
         if let best = agreeing.max(by: { $0.confidence < $1.confidence }), best.confidence >= 0.3 {
             return best.locale
         }
-        throw TranscriptionError.languageNotDetected
+        throw TranscriptionError.languageNotDetected(notInstalled)
     }
 
     struct Trial: Sendable {
@@ -365,6 +501,15 @@ enum AppleTranscriber {
         }
     }
 
+    // MARK: Reserved languages
+
+    /// Apple's inventory, as `SpeechReservations` sees it.
+    struct AppleAssetInventory: SpeechLocaleInventory {
+        var maximumReserved: Int { AssetInventory.maximumReservedLocales }
+        func reserved() async -> [Locale] { await AssetInventory.reservedLocales }
+        func release(_ locale: Locale) async -> Bool { await AssetInventory.release(reservedLocale: locale) }
+    }
+
     // MARK: Noms et termes
 
     /// The correction pass of « Noms et termes », with the language's own words left alone (word embeddings of
@@ -377,4 +522,44 @@ enum AppleTranscriber {
             return embedding.contains(word)
         }
     }
+}
+
+/// When Forma last used each of Apple's language models (Application Support/Forma/speech-languages.json), and which
+/// ones are in use right now: when a new language needs a place, the least recently used one gives its own.
+enum SpeechLanguageUse {
+    static var file: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Forma/speech-languages.json")
+    }
+
+    private static let running = OSAllocatedUnfairLock<[String: Int]>(initialState: [:])
+    private static let writing = NSLock()
+
+    static func load() -> [String: Date] {
+        SpeechReservations.decode(try? Data(contentsOf: file))
+    }
+
+    /// Notes that `locale` was used now (the app and the CLI share the file; the last write wins, which is enough).
+    static func note(_ locale: Locale) {
+        writing.withLock {
+            var uses = load()
+            uses[SpeechReservations.key(locale)] = Date()
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? SpeechReservations.encode(uses).write(to: file, options: .atomic)
+        }
+    }
+
+    static func begin(_ locale: Locale) {
+        running.withLock { $0[SpeechReservations.key(locale), default: 0] += 1 }
+    }
+
+    static func end(_ locale: Locale) {
+        running.withLock {
+            let k = SpeechReservations.key(locale)
+            if let n = $0[k], n > 1 { $0[k] = n - 1 } else { $0[k] = nil }
+        }
+    }
+
+    /// Languages a transcription of this process is using: never given back under its feet.
+    static var inUse: Set<String> { running.withLock { Set($0.keys) } }
 }

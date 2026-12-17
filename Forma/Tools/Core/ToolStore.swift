@@ -175,10 +175,14 @@ final class ToolStore {
     private func inspectSound(_ item: ToolItem) {
         let url = item.url
         Task.detached(priority: .userInitiated) {
-            let duration = await AudioPCMReader.audioDuration(url)
+            var duration: Double?, problem: String?
+            do { duration = try await AudioPCMReader.audioDuration(url) }    // MKV and WebM through ffprobe
+            catch TranscriptionError.noAudio { problem = "Aucune piste audio" }
+            catch { problem = "Son illisible" }
+            let found = duration, refusal = problem
             await MainActor.run {
-                item.duration = duration
-                if duration == nil { item.problem = "Aucune piste audio" }
+                item.duration = found
+                if let refusal { item.problem = refusal }
             }
         }
     }

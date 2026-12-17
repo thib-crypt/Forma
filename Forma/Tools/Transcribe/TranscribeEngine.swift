@@ -8,18 +8,27 @@ enum Transcription {
                     onPhase: @escaping @Sendable (AppleTranscriber.Phase) -> Void = { _ in },
                     shouldStop: @escaping @Sendable () -> Bool = { false }) async throws -> TranscriptionResult {
         let terms = options.termList
-        switch options.model {
-        case .fast:
-            var r = try await AppleTranscriber.transcribe(input, language: options.language, onPhase: onPhase, shouldStop: shouldStop)
-            if !terms.isEmpty {
-                let fixed = AppleTranscriber.correctTerms(r.words, terms: terms, language: r.language)
-                r.words = fixed.words
-                r.corrections = fixed.replacements
+        // MKV, WebM…: AVFoundation does not open them, so ffmpeg decodes their sound first (removed at the end).
+        let sound = try await ReadableSound.prepare(input, progress: { p in
+            onPhase(.init(label: "Lecture du son…", fraction: p * 0.05))
+        }, shouldStop: shouldStop)
+        defer { sound.discard() }
+        do {
+            switch options.model {
+            case .fast:
+                var r = try await AppleTranscriber.transcribe(sound.url, language: options.language, onPhase: onPhase, shouldStop: shouldStop)
+                if !terms.isEmpty {
+                    let fixed = AppleTranscriber.correctTerms(r.words, terms: terms, language: r.language)
+                    r.words = fixed.words
+                    r.corrections = fixed.replacements
+                }
+                return r
+            case .highQuality:
+                return try await WhisperEngine.transcribe(sound.url, language: options.language, terms: terms,
+                                                          onPhase: onPhase, shouldStop: shouldStop)
             }
-            return r
-        case .highQuality:
-            return try await WhisperEngine.transcribe(input, language: options.language, terms: terms,
-                                                      onPhase: onPhase, shouldStop: shouldStop)
+        } catch let error as TranscriptionError {
+            throw error.about(input.lastPathComponent, insteadOf: sound.url.lastPathComponent)
         }
     }
 

@@ -16,6 +16,8 @@ enum MediaEngine {
         var near: URL
         /// Subtitles attached to this video in Convertir: they replace the sidecar file and its burn setting.
         var subtitle: SubtitleAttachment? = nil
+        /// The copy of the subtitles that ffmpeg reads (`subtitleCopy`), set by `process` for the time of the job.
+        var subtitleCopy: URL? = nil
 
         /// Burned into the picture: the row's own choice, else Réglages › Vidéo.
         var burnsSubtitles: Bool { subtitle?.burn ?? video.burnSubtitles }
@@ -82,6 +84,10 @@ enum MediaEngine {
         if job.format.kind == .audio && info.audioCodec == nil && job.inputKind == .video {
             throw ToolError("Cette vidéo n'a pas de piste audio à extraire.")
         }
+        // ffmpeg reads a UTF-8 copy of the subtitles under a plain name, removed whatever happens (stop included).
+        var job = job
+        job.subtitleCopy = try subtitleCopy(job)
+        defer { if let copy = job.subtitleCopy { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) } }
         let out = OutputResolver.tempURL(ext: job.format.ext, near: job.near)
         let duration = max(0.01, effectiveDuration(info.duration, job.video))
 
@@ -93,14 +99,14 @@ enum MediaEngine {
         // 2) Hardware encode, 3) software fallback
         let hw = job.video.hardwareAcceleration
         do {
-            try await run(try arguments(job, info: info, out: out, hardware: hw), duration: duration, progress: progress)
+            try await encode(try arguments(job, info: info, out: out, hardware: hw), out: out, duration: duration, progress: progress)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             guard hw, job.format.kind == .video else { throw error }
             try? FileManager.default.removeItem(at: out)
             progress(0)
-            try await run(try arguments(job, info: info, out: out, hardware: false), duration: duration, progress: progress)
+            try await encode(try arguments(job, info: info, out: out, hardware: false), out: out, duration: duration, progress: progress)
         }
         guard out.fileSize > 0 else { throw ToolError("Le fichier de sortie n'a pas été créé.") }
         return out
@@ -114,10 +120,32 @@ enum MediaEngine {
     }
 
     private static func run(_ args: [String], duration: Double, progress: @escaping @Sendable (Double) -> Void) async throws {
-        try await ProcessRunner.check(.ffmpeg, args, timeout: 6 * 3600) { line in
+        guard let ffmpeg = Tool.ffmpeg.path else {
+            throw ToolError("\(Tool.ffmpeg.label) n'est pas installé — `brew install \(Tool.ffmpeg.brewFormula)`")
+        }
+        let r = try await ProcessRunner.run(ffmpeg, args, timeout: 6 * 3600) { line in
             if line.hasPrefix("out_time_us=") || line.hasPrefix("out_time_ms="), let v = Double(line.split(separator: "=").last ?? "") {
                 progress(min(0.99, (v / 1_000_000) / duration))
             }
+        }
+        try Task.checkCancellation()
+        guard r.status == 0 else {
+            if args.contains("aac_at"), AudioEncoderLimits.appleAACRefused(stderr: r.stderr) { throw AppleAACRefused() }
+            throw ToolError(ProcessRunner.humanize(tool: .ffmpeg, stderr: r.stderr, status: r.status))
+        }
+    }
+
+    /// Apple's AAC encoder would not open for this sound (a sample rate or channel count it does not take).
+    private struct AppleAACRefused: Error {}
+
+    /// One encode. When Apple's AAC encoder refuses the sound, once more with ffmpeg's own AAC encoder.
+    private static func encode(_ args: [String], out: URL, duration: Double, progress: @escaping @Sendable (Double) -> Void) async throws {
+        do {
+            try await run(args, duration: duration, progress: progress)
+        } catch is AppleAACRefused {
+            try? FileManager.default.removeItem(at: out)
+            progress(0)
+            try await run(AudioEncoderLimits.nativeAAC(args), duration: duration, progress: progress)
         }
     }
 
@@ -139,14 +167,15 @@ enum MediaEngine {
         guard let c = container, ok[c]?.contains(vcodec) == true else { return nil }
         var args = ["-hide_banner", "-nostdin", "-y", "-progress", "pipe:1", "-nostats", "-i", job.input.path]
         // A subtitle track (the row's, else the sidecar file) goes in as is: the streams are still copied.
-        let softSub = subtitleFile(job).flatMap { url in softSubtitleCodec(container: c).map { (url, $0) } }
+        let softSub = subtitleInput(job).flatMap { url in softSubtitleCodec(container: c).map { (url, $0) } }
         if let softSub { args += ["-i", softSub.0.path] }
         args += ["-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy"]
         let audioOK: [String: Set<String>] = ["mp4": ["aac", "mp3", "alac", "ac3", "eac3", "opus", "flac"], "mov": ["aac", "mp3", "alac", "pcm_s16le", "pcm_s24le", "ac3"],
                                               "ipod": ["aac", "alac"], "matroska": [], "webm": ["opus", "vorbis"], "mpegts": ["aac", "mp3", "ac3", "mp2"]]
         if forcedA == "-" { args += ["-an"] }
         else if let a = info.audioCodec, c == "matroska" || audioOK[c]?.contains(a) == true { args += ["-c:a", "copy"] }
-        else { args += audioCodecArgs(defaultAudio(container: c, forced: forcedA), settings: job.audio, bitrate: job.video.audioBitrate) }
+        else { args += audioCodecArgs(defaultAudio(container: c, forced: forcedA), settings: job.audio, bitrate: job.video.audioBitrate,
+                                      sampleRate: info.sampleRate, channels: info.audioChannels) }
         if let softSub { args += ["-map", "1:s", "-c:s", softSub.1] }
         if vcodec == "hevc" && ["mp4", "mov", "ipod"].contains(c) { args += ["-tag:v", "hvc1"] }
         args += metadataArgs(job.image)
@@ -158,6 +187,46 @@ enum MediaEngine {
     /// The subtitles of a video: those attached to its row, else the sidecar file (movie.srt / movie.vtt / movie.fr.srt …).
     static func subtitleFile(_ job: Job) -> URL? {
         job.subtitle?.url ?? (job.video.autoAttachSubtitles ? sidecarSubtitle(for: job.input) : nil)
+    }
+
+    /// What ffmpeg reads: the copy made by `process`, else the file itself (arguments built only to be looked at).
+    static func subtitleInput(_ job: Job) -> URL? {
+        job.subtitleCopy ?? subtitleFile(job)
+    }
+
+    /// The subtitles of a video output, ready for ffmpeg: read in any encoding and written as UTF-8 under a plain name
+    /// (`subtitles.srt`) in a new temporary folder, so neither an accented line nor the user's path ("L'été.srt",
+    /// "a=b", "c:d") can trip ffmpeg. A track of a trimmed or faster video is retimed to follow it (SRT and WebVTT);
+    /// ASS and SSA cannot be, so they are refused as a track there. Nil when the output takes no subtitles. The caller
+    /// removes the folder.
+    static func subtitleCopy(_ job: Job) throws -> URL? {
+        guard case .video(let container, _, _, _) = job.format.writer, let source = subtitleFile(job) else { return nil }
+        let v = job.video
+        let ext = source.pathExtension.lowercased()
+        let retime = !job.burnsSubtitles && softSubtitleCodec(container: container) != nil
+            && SubtitleFile.needsRetiming(start: v.trimStart, end: v.trimEnd, speed: v.playbackSpeed)
+        if retime && (ext == "ass" || ext == "ssa") {
+            throw ToolError("Les sous-titres « \(source.lastPathComponent) » (\(ext.uppercased())) ne peuvent pas suivre une découpe ou un changement de vitesse en piste séparée. Incrustez-les dans l'image (options de la vidéo, ou Réglages › Vidéo), ou retirez la découpe et la vitesse.")
+        }
+        let data: Data
+        do { data = try Data(contentsOf: source) } catch {
+            throw ToolError("Impossible de lire les sous-titres « \(source.lastPathComponent) » : \(error.localizedDescription)")
+        }
+        var text = SubtitleFile.decode(data).text
+        if retime {
+            text = SubtitleFile.retime(text, vtt: ext == "vtt", start: v.trimStart ?? 0, end: v.trimEnd, speed: v.playbackSpeed)
+        }
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("forma-subtitles-\(UUID().uuidString)", isDirectory: true)
+        let copy = folder.appendingPathComponent(SubtitleFile.copyName(for: source))
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try text.write(to: copy, atomically: false, encoding: .utf8)
+        } catch {
+            try? fm.removeItem(at: folder)
+            throw ToolError("Impossible de préparer les sous-titres « \(source.lastPathComponent) » : \(error.localizedDescription)")
+        }
+        return copy
     }
 
     /// The text codec of a subtitle track in a container, nil when it has none.
@@ -204,7 +273,9 @@ enum MediaEngine {
             } else {
                 a += ["-vn"]
             }
-            a += audioCodecArgs(codec, settings: job.audio, bitrate: nil, compress: job.compress)
+            a += audioCodecArgs(codec, settings: job.audio, bitrate: nil, compress: job.compress,
+                                sampleRate: job.audio.sampleRate ?? (codec == "libopus" ? 48_000 : info.sampleRate),
+                                channels: job.audio.effectiveMono ? 1 : info.audioChannels)
             var af: [String] = []
             if job.video.playbackSpeed != 1 { af += atempo(job.video.playbackSpeed) }
             if job.audio.normalize { af.append("loudnorm=I=-16:TP=-1.5:LRA=11") }
@@ -219,7 +290,7 @@ enum MediaEngine {
             return a
 
         case .video(let container, let forcedV, let forcedA, let extra):
-            let sub = subtitleFile(job)
+            let sub = subtitleInput(job)
             let burn = job.burnsSubtitles
             var subInput: Int?
             if let sub, !burn { a += ["-i", sub.path]; subInput = inputCount; inputCount += 1 }
@@ -236,8 +307,15 @@ enum MediaEngine {
                 // starts the frames at 0). SRT/VTT take the style of Réglages › Vidéo; ASS/SSA keep their own.
                 let shift = job.video.trimStart.flatMap { $0 > 0 ? $0 : nil }
                 if let shift { vf.append(String(format: "setpts=PTS+%.3f/TB", shift)) }
-                let style = ["srt", "vtt"].contains(sub.pathExtension.lowercased()) ? ":force_style='\(job.video.subtitleStyle.forceStyle)'" : ""
-                vf.append("subtitles='\(sub.path.replacingOccurrences(of: "'", with: "\\'"))'" + style)
+                var style = ""
+                if ["srt", "vtt"].contains(sub.pathExtension.lowercased()) {
+                    var forced = job.video.subtitleStyle.forceStyle
+                    if let font = (try? String(contentsOf: sub, encoding: .utf8)).flatMap(SubtitleFile.burnFont(for:)) {
+                        forced += ",FontName=\(font)"
+                    }
+                    style = ":force_style='\(forced)'"
+                }
+                vf.append("subtitles=filename=\(SubtitleFile.filterValue(sub.path))" + style)
                 if shift != nil { vf.append("setpts=PTS-STARTPTS") }
             }
             if let h = job.video.resolution.height, info.height > h { vf.append("scale=-2:\(h):flags=lanczos") }
@@ -272,7 +350,8 @@ enum MediaEngine {
                 a += ["-an"]
             } else {
                 a += ["-map", "0:a:0?"]
-                a += audioCodecArgs(audioCodec, settings: job.audio, bitrate: job.video.audioBitrate)
+                a += audioCodecArgs(audioCodec, settings: job.audio, bitrate: job.video.audioBitrate,
+                                    sampleRate: info.sampleRate, channels: info.audioChannels)
                 if job.video.playbackSpeed != 1 { a += ["-af", atempo(job.video.playbackSpeed).joined(separator: ",")] }
             }
             // Soft subtitles
@@ -336,8 +415,12 @@ enum MediaEngine {
         }
     }
 
-    static func audioCodecArgs(_ codec: String, settings s: AudioSettings, bitrate: Int?, compress: Bool = false) -> [String] {
-        let br = bitrate ?? s.effectiveBitrate
+    /// `sampleRate` and `channels`: those of the encoded sound when known (0 otherwise), to keep Apple's AAC encoder
+    /// within the bitrates it takes.
+    static func audioCodecArgs(_ codec: String, settings s: AudioSettings, bitrate: Int?, compress: Bool = false,
+                               sampleRate: Int = 0, channels: Int = 0) -> [String] {
+        var br = bitrate ?? s.effectiveBitrate
+        if codec == "aac_at" { br = AudioEncoderLimits.appleAACBitrate(br, sampleRate: sampleRate, channels: channels) }
         var a = ["-c:a", codec]
         switch codec {
         case "libmp3lame":
