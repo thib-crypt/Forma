@@ -111,7 +111,8 @@ struct CaptionCue: Equatable, Sendable {
 }
 
 enum CaptionSegmenter {
-    /// Limits of one subtitle (§7.1 of the plan): two lines of 42 characters, 6 seconds.
+    /// Limits of one subtitle (§7.1 of the plan): two lines of 42 characters, 6 seconds. Characters are counted in
+    /// columns (`width`): a Chinese, Japanese or Korean character takes two.
     struct Limits: Sendable {
         var maxChars = 84
         var maxDuration = 6.0
@@ -151,21 +152,21 @@ enum CaptionSegmenter {
         for w in words {
             if let first = current.first, let last = current.last {
                 let soFar = text(current[...])
-                let tooLong = (soFar + w.text).trimmingCharacters(in: .whitespaces).count > limits.maxChars
+                let tooLong = width((soFar + w.text).trimmingCharacters(in: .whitespaces)) > limits.maxChars
                     || w.end - first.start > limits.maxDuration
-                if w.start - last.end >= limits.pause || (endsSentence(soFar) && soFar.count >= limits.sentenceChars) {
+                if w.start - last.end >= limits.pause || (endsSentence(soFar) && width(soFar) >= limits.sentenceChars) {
                     close(current[...])
                     current = []
                 } else if tooLong {
                     // Full: cut after the last comma or sentence end of the second half, if any, so a clause stays whole.
                     let breakable = current.indices.dropLast().last { i in
                         let t = current[i].text.trimmingCharacters(in: .whitespaces)
-                        return (endsSentence(t) || ",;:".contains(t.last ?? " ")) && text(current[...i]).count >= limits.maxChars * 2 / 5
+                        return (endsSentence(t) || ",;:，、；：".contains(t.last ?? " ")) && width(text(current[...i])) >= limits.maxChars * 2 / 5
                     }
                     if let i = breakable {
                         close(current[...i])
                         current = Array(current[(i + 1)...])
-                        if let f = current.first, (text(current[...]) + w.text).trimmingCharacters(in: .whitespaces).count > limits.maxChars
+                        if let f = current.first, width((text(current[...]) + w.text).trimmingCharacters(in: .whitespaces)) > limits.maxChars
                             || w.end - f.start > limits.maxDuration {
                             close(current[...])
                             current = []
@@ -197,15 +198,54 @@ enum CaptionSegmenter {
         return ".?!…。？！".contains(last)
     }
 
-    /// Splits a cue's text into two balanced lines when it is longer than `maxLine` characters.
+    /// Columns a text takes on screen: two for a Chinese, Japanese or Korean character (full width), one otherwise.
+    /// For other scripts it is the number of characters.
+    static func width<S: StringProtocol>(_ text: S) -> Int {
+        text.reduce(0) { $0 + (isWide($1) ? 2 : 1) }
+    }
+
+    static func isWide(_ c: Character) -> Bool {
+        guard let v = c.unicodeScalars.first?.value, v >= 0x1100 else { return false }
+        return (0x1100...0x115F).contains(v) || (0x2E80...0xA4CF).contains(v) || (0xAC00...0xD7A3).contains(v)
+            || (0xF900...0xFAFF).contains(v) || (0xFE30...0xFE4F).contains(v) || (0xFF00...0xFF60).contains(v)
+            || (0xFFE0...0xFFE6).contains(v) || (0x20000...0x3FFFD).contains(v)
+    }
+
+    /// Splits a cue's text into two balanced lines when it is wider than `maxLine` columns: at the space nearest the
+    /// middle, or, in a text without spaces (Chinese, Japanese…), between two characters.
     static func lines(_ text: String, maxLine: Int = 42) -> String {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard t.count > maxLine else { return t }
+        guard width(t) > maxLine else { return t }
         let spaces = t.indices.filter { t[$0] == " " }
-        guard !spaces.isEmpty else { return t }
-        let middle = t.count / 2
-        let cut = spaces.min { abs(t.distance(from: t.startIndex, to: $0) - middle) < abs(t.distance(from: t.startIndex, to: $1) - middle) }!
+        guard !spaces.isEmpty else { return splitWithoutSpaces(t, maxLine: maxLine) }
+        let middle = width(t) / 2
+        let cut = spaces.min { abs(width(t[..<$0]) - middle) < abs(width(t[..<$1]) - middle) }!
         return String(t[..<cut]) + "\n" + String(t[t.index(after: cut)...])
+    }
+
+    /// Two lines from a text without spaces: after a punctuation mark near the middle if there is one (and both lines
+    /// still fit), else at the middle — never with a punctuation mark opening the second line, nor inside a run of
+    /// Latin letters or digits.
+    private static func splitWithoutSpaces(_ t: String, maxLine: Int) -> String {
+        let chars = Array(t)
+        guard chars.count > 1 else { return t }
+        let closing = Set("，、。！？；：,.!?;:…」』）】》〉)]%")
+        // Columns before each place a cut can go (between chars[k - 1] and chars[k]).
+        var before = [0]
+        for c in chars { before.append(before.last! + (isWide(c) ? 2 : 1)) }
+        let total = before.last!, half = total / 2, reach = max(2, total / 6), longest = max(maxLine, half + 2)
+        func distance(_ k: Int) -> Int { abs(before[k] - half) }
+        func fits(_ k: Int) -> Bool { max(before[k], total - before[k]) <= longest }
+        let middle = (1..<chars.count).min { distance($0) < distance($1) } ?? 1
+        var cut = (1..<chars.count).filter { closing.contains(chars[$0 - 1]) && !closing.contains(chars[$0]) && distance($0) <= reach && fits($0) }
+            .min { distance($0) < distance($1) } ?? middle
+        func latin(_ c: Character) -> Bool { c.isASCII && (c.isLetter || c.isNumber) }
+        func bad(_ k: Int) -> Bool { closing.contains(chars[k]) || (latin(chars[k - 1]) && latin(chars[k])) }
+        if bad(cut) {
+            // The nearest good place on either side of the middle.
+            cut = (1..<chars.count).filter { !bad($0) }.min { distance($0) < distance($1) } ?? cut
+        }
+        return String(chars[..<cut]) + "\n" + String(chars[cut...])
     }
 }
 
@@ -535,32 +575,38 @@ enum WhisperCLI {
         var words: [CaptionWord]
     }
 
-    /// Reads the full JSON (`-ojf`): words come from the tokens (a token starting with a space starts a word), timed by
-    /// the tokens' offsets, or spread over their segment when the tokens have none. Special tokens (`[_BEG_]`,
-    /// `[_TT_150]`…) are dropped.
-    static func parse(_ data: Data) throws -> Transcript {
+    /// Languages written without spaces between words: there, each token is a word of its own (subtitles can then be
+    /// cut anywhere), not a piece of the word before it.
+    static let unspacedLanguages: Set<String> = ["zh", "yue", "ja", "th", "lo", "km", "my", "bo"]
+
+    /// Reads the full JSON (`-ojf`): words come from the tokens (a token starting with a space starts a word; in
+    /// `unspacedLanguages`, every token does), timed by the tokens' offsets kept inside their segment, or spread over
+    /// their segment when the tokens have none. Special tokens (`[_BEG_]`, `[_TT_150]`…) are dropped. `language`: the
+    /// one asked for, used when the JSON does not say.
+    static func parse(_ data: Data, language hint: String? = nil) throws -> Transcript {
         struct Offsets: Decodable { let from: Int; let to: Int }
         struct Token: Decodable { let text: String; let offsets: Offsets? }
         struct Segment: Decodable { let offsets: Offsets; let text: String; let tokens: [Token]? }
         struct Result: Decodable { let language: String? }
         struct Root: Decodable { let result: Result?; let transcription: [Segment] }
-        // whisper.cpp writes invalid UTF-8 at times (a character cut between two tokens): read it leniently.
-        let clean = Data(String(decoding: data, as: UTF8.self).utf8)
-        let root = try JSONDecoder().decode(Root.self, from: clean)
+        // whisper.cpp writes the raw bytes of each token: a character cut between two tokens is invalid UTF-8 in both.
+        // Those bytes are kept (as private-use characters) and put back together before the text is read.
+        let root = try JSONDecoder().decode(Root.self, from: RawBytes.protect(data))
+        let language = root.result?.language ?? hint
+        let spaced = !unspacedLanguages.contains(language ?? "")
         var words: [CaptionWord] = []
         for seg in root.transcription {
             let s0 = Double(seg.offsets.from) / 1000, s1 = Double(seg.offsets.to) / 1000
             let tokens = (seg.tokens ?? []).filter { !($0.text.hasPrefix("[_") && $0.text.hasSuffix("]")) }
             if !tokens.isEmpty, tokens.allSatisfy({ $0.offsets != nil }) {
-                var fragments: [(text: String, start: Double?, end: Double?)] = []
-                for t in tokens {
-                    let o = t.offsets!
-                    fragments.append((t.text, Double(o.from) / 1000, Double(o.to) / 1000))
-                }
-                words += mergeTokens(fragments)
+                let times = fit(tokens.map { (Double($0.offsets!.from) / 1000, Double($0.offsets!.to) / 1000) }, into: s0, s1)
+                let pieces = zip(tokens, times).map { Piece(bytes: RawBytes.restore($0.text), start: $1.0, end: $1.1) }
+                words += merge(pieces, spaced: spaced)
             } else {
-                // No token times: spread the segment's words over its duration, by length.
-                let pieces = seg.text.split(separator: " ", omittingEmptySubsequences: true).map { " " + $0 }
+                // No token times: spread the segment's words (characters, without spaces) over its duration, by length.
+                let text = String(decoding: RawBytes.restore(seg.text), as: UTF8.self)
+                let pieces = spaced ? text.split(separator: " ", omittingEmptySubsequences: true).map { " " + $0 }
+                    : characters(text)
                 let total = max(1, pieces.reduce(0) { $0 + $1.count })
                 var t = s0
                 for p in pieces {
@@ -570,21 +616,128 @@ enum WhisperCLI {
                 }
             }
         }
-        return Transcript(language: root.result?.language, words: words)
+        return Transcript(language: language, words: words)
     }
 
-    /// Tokens are pieces of words: a piece that does not start with a space continues the word before it.
-    private static func mergeTokens(_ fragments: [(text: String, start: Double?, end: Double?)]) -> [CaptionWord] {
-        var out: [CaptionWord] = []
-        for f in fragments where !f.text.isEmpty {
-            let s = f.start ?? out.last?.end ?? 0, e = f.end ?? s
-            if f.text.hasPrefix(" ") || out.isEmpty {
-                out.append(CaptionWord(text: f.text, start: s, end: max(s, e)))
+    /// Token times kept inside their segment `[s0, s1]`. With the voice detector (`--vad`), whisper.cpp puts the
+    /// segments back on the file's timeline; tokens left on the shortened sound (silences removed) would be early.
+    /// Such tokens are moved to start with their segment, or scaled into it when they span more than it. Times
+    /// already inside (within 50 ms) are only clamped to the segment.
+    static func fit(_ times: [(Double, Double)], into s0: Double, _ s1: Double) -> [(Double, Double)] {
+        guard s1 > s0, let lo = times.map(\.0).min(), let hi = times.map(\.1).max() else { return times }
+        let tolerance = 0.05
+        func clamp(_ t: Double) -> Double { min(s1, max(s0, t)) }
+        if lo >= s0 - tolerance && hi <= s1 + tolerance {
+            return times.map { (clamp($0.0), clamp($0.1)) }
+        }
+        let span = hi - lo, room = s1 - s0
+        if span <= room + tolerance {
+            let shift = s0 - lo
+            return times.map { (clamp($0.0 + shift), clamp($0.1 + shift)) }
+        }
+        let scale = room / span
+        return times.map { (clamp(s0 + ($0.0 - lo) * scale), clamp(s0 + ($0.1 - lo) * scale)) }
+    }
+
+    struct Piece: Equatable {
+        var bytes: [UInt8]
+        var start: Double
+        var end: Double
+    }
+
+    /// Tokens → words. First the bytes of a character cut between tokens are put back together; then a piece that
+    /// does not start with a space continues the word before it (in a language without spaces, only a piece of a
+    /// Latin word or a number does).
+    static func merge(_ pieces: [Piece], spaced: Bool) -> [CaptionWord] {
+        var whole: [Piece] = []
+        for p in pieces where !p.bytes.isEmpty {
+            if let last = whole.last, RawBytes.endsInsideCharacter(last.bytes) || RawBytes.isContinuation(p.bytes[0]) {
+                whole[whole.count - 1].bytes += p.bytes
+                whole[whole.count - 1].end = max(last.end, p.end)
             } else {
-                out[out.count - 1].text += f.text
-                out[out.count - 1].end = max(out[out.count - 1].end, e)
+                whole.append(p)
+            }
+        }
+        var out: [CaptionWord] = []
+        for p in whole {
+            let text = String(decoding: p.bytes, as: UTF8.self)
+            let continues: Bool
+            if let last = out.last?.text.last, let first = text.first, first != " " {
+                continues = spaced || (isLatin(last) && isLatin(first))
+            } else {
+                continues = false
+            }
+            if continues {
+                out[out.count - 1].text += text
+                out[out.count - 1].end = max(out[out.count - 1].end, p.end)
+            } else {
+                out.append(CaptionWord(text: text, start: p.start, end: max(p.start, p.end)))
             }
         }
         return out
+    }
+
+    private static func isLatin(_ c: Character) -> Bool { c.isASCII && (c.isLetter || c.isNumber) }
+
+    /// A text without spaces cut into characters, runs of Latin letters and digits kept together.
+    private static func characters(_ text: String) -> [String] {
+        var out: [String] = []
+        for c in text where !c.isWhitespace {
+            if let last = out.last?.last, isLatin(last), isLatin(c) { out[out.count - 1].append(c) } else { out.append(String(c)) }
+        }
+        return out
+    }
+}
+
+/// Bytes that are not valid UTF-8, carried through `JSONDecoder` as private-use characters (U+10FF80 to U+10FFFF,
+/// one per byte) and turned back into bytes afterwards.
+enum RawBytes {
+    private static let base: UInt32 = 0x10FF00
+
+    /// `data` with each byte that is not part of a valid UTF-8 character replaced by its private-use character.
+    static func protect(_ data: Data) -> Data {
+        let bytes = Array(data)
+        var out = Data()
+        out.reserveCapacity(bytes.count)
+        var parser = Unicode.UTF8.ForwardParser()
+        var iterator = bytes.makeIterator()
+        var position = 0
+        while true {
+            switch parser.parseScalar(from: &iterator) {
+            case .valid(let encoded):
+                out.append(contentsOf: encoded)
+                position += encoded.count
+            case .error(let length):
+                for b in bytes[position..<(position + length)] {
+                    out.append(contentsOf: Array(String(Unicode.Scalar(base + UInt32(b))!).utf8))
+                }
+                position += length
+            case .emptyInput:
+                return out
+            }
+        }
+    }
+
+    /// The bytes of a decoded text, private-use characters turned back into the bytes they stand for.
+    static func restore(_ text: String) -> [UInt8] {
+        var out: [UInt8] = []
+        for scalar in text.unicodeScalars {
+            if scalar.value >= base + 0x80, scalar.value <= base + 0xFF {
+                out.append(UInt8(scalar.value - base))
+            } else {
+                out.append(contentsOf: Array(String(scalar).utf8))
+            }
+        }
+        return out
+    }
+
+    static func isContinuation(_ b: UInt8) -> Bool { b & 0xC0 == 0x80 }
+
+    /// The bytes end in the middle of a character (its first bytes only).
+    static func endsInsideCharacter(_ bytes: [UInt8]) -> Bool {
+        guard let lead = bytes.lastIndex(where: { !isContinuation($0) }) else { return false }
+        let b = bytes[lead]
+        let length = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1
+        return bytes.count - lead < length
     }
 }

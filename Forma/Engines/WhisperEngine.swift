@@ -71,7 +71,7 @@ enum WhisperEngine {
             throw TranscriptionError.whisperFailed("whisper-cli n'a rien écrit")
         }
         let transcript: WhisperCLI.Transcript
-        do { transcript = try WhisperCLI.parse(data) } catch {
+        do { transcript = try WhisperCLI.parse(data, language: language == TranscriptionLanguages.auto ? nil : language) } catch {
             throw TranscriptionError.whisperFailed("résultat illisible (\(error.localizedDescription))")
         }
         return TranscriptionResult(words: transcript.words, language: transcript.language ?? language, duration: duration)
