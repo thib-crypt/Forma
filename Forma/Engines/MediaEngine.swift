@@ -307,7 +307,14 @@ enum MediaEngine {
                 // starts the frames at 0). SRT/VTT take the style of Réglages › Vidéo; ASS/SSA keep their own.
                 let shift = job.video.trimStart.flatMap { $0 > 0 ? $0 : nil }
                 if let shift { vf.append(String(format: "setpts=PTS+%.3f/TB", shift)) }
-                let style = ["srt", "vtt"].contains(sub.pathExtension.lowercased()) ? ":force_style='\(job.video.subtitleStyle.forceStyle)'" : ""
+                var style = ""
+                if ["srt", "vtt"].contains(sub.pathExtension.lowercased()) {
+                    var forced = job.video.subtitleStyle.forceStyle
+                    if let font = (try? String(contentsOf: sub, encoding: .utf8)).flatMap(SubtitleFile.burnFont(for:)) {
+                        forced += ",FontName=\(font)"
+                    }
+                    style = ":force_style='\(forced)'"
+                }
                 vf.append("subtitles=filename=\(SubtitleFile.filterValue(sub.path))" + style)
                 if shift != nil { vf.append("setpts=PTS-STARTPTS") }
             }

@@ -123,3 +123,20 @@ struct SubtitleFilterPathTests {
         #expect(SubtitleFile.copyName(for: URL(fileURLWithPath: "/a/odd.sub")) == "subtitles.srt")
     }
 }
+
+@Suite("Sous-titres · police des sous-titres incrustés")
+struct SubtitleBurnFontTests {
+    @Test func chineseJapaneseAndKoreanGetAFontLibassCanLoad() {
+        #expect(SubtitleFile.burnFont(for: "1\n00:00:00,000 --> 00:00:01,000\n大家好。今天我们来谈谈字幕\n") == "Hiragino Sans GB")
+        #expect(SubtitleFile.burnFont(for: "臺灣繁體中文字幕") == "Hiragino Sans GB")
+        #expect(SubtitleFile.burnFont(for: "今日は字幕の話です。") == "Hiragino Sans")
+        #expect(SubtitleFile.burnFont(for: "カタカナ") == "Hiragino Sans")
+        #expect(SubtitleFile.burnFont(for: "안녕하세요, 韓國語") == "Apple SD Gothic Neo")
+    }
+
+    @Test func otherScriptsKeepLibassChoice() {
+        #expect(SubtitleFile.burnFont(for: "L'été arrive, déjà ! «\u{00A0}Ça\u{00A0}» — fin…") == nil)
+        #expect(SubtitleFile.burnFont(for: "Привет नमस्ते مرحبا") == nil)
+        #expect(SubtitleFile.burnFont(for: "") == nil)
+    }
+}

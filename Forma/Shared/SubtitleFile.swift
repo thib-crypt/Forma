@@ -164,4 +164,24 @@ enum SubtitleFile {
         let ext = url.pathExtension.lowercased()
         return "subtitles." + (["srt", "vtt", "ass", "ssa"].contains(ext) ? ext : "srt")
     }
+
+    // MARK: Font of burned subtitles
+
+    /// A font for burning `text` into the picture when it is Chinese, Japanese or Korean, nil otherwise (libass's own
+    /// choice). For a character its font lacks, libass takes the font macOS prefers for that script, and the one it
+    /// prefers for Chinese (PingFang) is out of its reach: every Chinese character came out as a box.
+    static func burnFont(for text: String) -> String? {
+        var han = false, kana = false, hangul = false
+        for scalar in text.unicodeScalars where scalar.value >= 0x1100 {
+            switch scalar.value {
+            case 0x3040...0x30FF, 0x31F0...0x31FF, 0xFF66...0xFF9F: kana = true
+            case 0x1100...0x11FF, 0x3130...0x318F, 0xAC00...0xD7A3: hangul = true
+            case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x3FFFF: han = true
+            default: break
+            }
+        }
+        if kana { return "Hiragino Sans" }               // Japanese (its kanji included)
+        if hangul { return "Apple SD Gothic Neo" }       // Korean
+        return han ? "Hiragino Sans GB" : nil            // Chinese, simplified and traditional
+    }
 }
