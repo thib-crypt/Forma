@@ -566,15 +566,22 @@ enum StillRenderer {
         let visible = flip(SlideshowRect(x: p.x, y: p.y, w: p.visibleW, h: p.visibleH), canvas)
         let full = CGRect(origin: .zero, size: canvas)
         let mockup = layout.mockup ? look.mockup : nil
+        // The background first: the transparent parts of a picture (logo, window capture, cut-out subject) show it.
+        // On a device, they show its black screen. The JPEG written at the end would make them white otherwise.
+        ctx.setFillColor(color(look.background))
+        ctx.fill(full)
         if let mockup {
-            // Background, black screen, the picture inside the screen's shape, then the mockup on top.
-            ctx.setFillColor(color(look.background))
-            ctx.fill(full)
+            // Black screen, the picture inside the screen's shape, then the mockup on top.
             ctx.saveGState()
             ctx.clip(to: full, mask: mockup.clip)
             ctx.setFillColor(CGColor(gray: 0, alpha: 1))
             ctx.fill(full)
         } else {
+            if layout.body != nil {
+                ctx.addPath(rounded(flip(layout.screen, canvas), layout.screenRadius))
+                ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+                ctx.fillPath()
+            }
             ctx.saveGState()
         }
         ctx.clip(to: visible)
