@@ -270,14 +270,22 @@ enum AppleTranscriber {
     }
 
     /// The transcriber's locale for a language code, preferring the Mac's own region ("fr" → fr-FR here, fr-CA in
-    /// Québec). nil when the language is not covered.
+    /// Québec), then the language's usual region ("en" → en-US, "de" → de-DE, "pt" → pt-BR). nil when the language is
+    /// not covered.
+    ///
+    /// `supportedLocale(equivalentTo:)` answers a region it does not have with any variant of the language (en-FR →
+    /// en-IN, de-FR → de-AT, es-FR → es-US): a regional answer counts only when its region is the one asked for.
     static func locale(for code: String) async -> Locale? {
-        let region = Locale.current.region?.identifier
         let preferred = Locale.preferredLanguages.compactMap { Locale(identifier: $0) }
             .first { $0.language.languageCode?.identifier == code }
-        for candidate in [preferred, region.map { Locale(identifier: "\(code)_\($0)") }, Locale(identifier: code)].compactMap({ $0 }) {
-            if let l = await SpeechTranscriber.supportedLocale(equivalentTo: candidate) { return l }
+        let usual = Locale.Language(identifier: Locale.Language(identifier: code).maximalIdentifier).region?.identifier
+        let regions = [preferred?.region?.identifier, Locale.current.region?.identifier, usual].compactMap { $0 }
+        var seen = Set<String>()
+        for region in regions where seen.insert(region).inserted {
+            if let l = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "\(code)_\(region)")),
+               l.region?.identifier == region { return l }
         }
+        if let l = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: code)) { return l }
         return await SpeechTranscriber.supportedLocales.first { $0.language.languageCode?.identifier == code }
     }
 
