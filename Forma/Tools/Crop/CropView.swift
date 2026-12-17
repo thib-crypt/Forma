@@ -19,31 +19,56 @@ struct CropPreview: Equatable {
 
 /// Analyses kept between option changes: the picture, the salient area and the trim boxes of each file.
 /// Computed off the main thread, on a picture of at most 512 px.
+///
+/// Entries are keyed on the file as it is on disk (`FileVersion`: path, date, size), so a file changed since is read
+/// again. The cache is bounded (`NSCache`), keeps one version per file, and forgets the files that leave the list.
 final class CropAnalysis: @unchecked Sendable {
     static let shared = CropAnalysis()
-    private let lock = NSLock()
-    private var pictures: [URL: (CGImage, CGSize, Bool)] = [:]
-    private var salient: [URL: CGRect?] = [:]
-    private var trims: [String: CGRect?] = [:]
     static let side = 512
 
-    /// The preview of `url` for options `o`. Slow parts (decode, saliency, trim) are cached per file.
+    /// What is known of one version of a file.
+    private final class Entry {
+        let picture: CGImage
+        let size: CGSize
+        let isPDF: Bool
+        var salient: CGRect??              // nil until computed
+        var trims: [Int: CGRect?] = [:]    // by tolerance
+
+        init(picture: CGImage, size: CGSize, isPDF: Bool) {
+            self.picture = picture
+            self.size = size
+            self.isPDF = isPDF
+        }
+    }
+
+    private let lock = NSLock()
+    private let cache: NSCache<NSString, Entry> = {
+        let c = NSCache<NSString, Entry>()
+        c.countLimit = 64
+        c.totalCostLimit = 64 << 20         // pictures of at most 512 × 512 px: about 1 MB each
+        return c
+    }()
+    /// The key of the version cached for each path, so a newer version replaces it and `forget` finds it.
+    private var current: [String: NSString] = [:]
+
+    /// The preview of `url` for options `o`. Slow parts (decode, saliency, trim) are cached per file version.
     func preview(_ url: URL, options o: CropOptions) -> CropPreview? {
-        guard let (picture, size, isPDF) = picture(url) else { return nil }
+        guard let entry = entry(url) else { return nil }
+        let picture = entry.picture, size = entry.size, isPDF = entry.isPDF
         let full = CGRect(origin: .zero, size: size)
         let scale = CGFloat(picture.width) / max(1, size.width)
         var kept: CGRect?
         switch o.mode {
         case .aspectRatio:
             if let ratio = o.aspectRatio {
-                let s = o.anchor == .smart ? salientRect(url, picture).map { scaled($0, 1 / scale) } : nil
+                let s = o.anchor == .smart ? salientRect(entry).map { scaled($0, 1 / scale) } : nil
                 kept = CropGeometry.aspect(size, ratio: ratio, anchor: o.anchor, salient: s, integral: !isPDF)
             }
         case .margins:
             let edges = isPDF ? CropEdges(top: CropGeometry.points(mm: o.edges.top), bottom: CropGeometry.points(mm: o.edges.bottom),
                                           left: CropGeometry.points(mm: o.edges.left), right: CropGeometry.points(mm: o.edges.right))
                               : o.edges
-            let trimmed = o.autoTrim ? trimRect(url, picture, fuzz: o.clampedFuzz, isPDF: isPDF, pixelsPerUnit: scale)
+            let trimmed = o.autoTrim ? trimRect(entry, fuzz: o.clampedFuzz, pixelsPerUnit: scale)
                 .map { scaled($0, 1 / scale) } : nil
             kept = CropGeometry.marginsCrop(size, edges: edges, trimmed: trimmed)
         }
@@ -53,44 +78,58 @@ final class CropAnalysis: @unchecked Sendable {
         return CropPreview(picture: picture, size: size, kept: normalized, isPDF: isPDF)
     }
 
+    /// Drops what is known of `url`.
     func forget(_ url: URL) {
+        let path = url.standardizedFileURL.path
         lock.withLock {
-            pictures[url] = nil
-            salient[url] = nil
-            trims = trims.filter { !$0.key.hasPrefix(url.path + "|") }
+            if let key = current.removeValue(forKey: path) { cache.removeObject(forKey: key) }
         }
     }
 
-    private func picture(_ url: URL) -> (CGImage, CGSize, Bool)? {
-        if let p = lock.withLock({ pictures[url] }) { return p }
-        var made: (CGImage, CGSize, Bool)?
+    /// Drops every file but `urls` (the files still in the list).
+    func keep(only urls: [URL]) {
+        let paths = Set(urls.map { $0.standardizedFileURL.path })
+        let gone = lock.withLock { current.keys.filter { !paths.contains($0) } }
+        for path in gone { forget(URL(fileURLWithPath: path)) }
+    }
+
+    private func entry(_ url: URL) -> Entry? {
+        guard let version = FileVersion(url) else { forget(url); return nil }
+        let key = version.key as NSString
+        if let hit = lock.withLock({ cache.object(forKey: key) }) { return hit }
+        var made: Entry?
         if FileDetection.classify(url) == .pdf {
             if let doc = PDFDocument(url: url), !doc.isLocked, let page = doc.page(at: 0) {
                 let size = CropGeometry.visualSize(page.bounds(for: .cropBox), rotation: page.rotation)
                 let dpi = 72 * CGFloat(Self.side) / max(1, max(size.width, size.height))
-                if let img = Cropper.render(page, dpi: dpi) { made = (img, size, true) }
+                if let img = Cropper.render(page, dpi: dpi) { made = Entry(picture: img, size: size, isPDF: true) }
             }
         } else if let full = ImageToolIO.pixelSize(url), let loaded = try? ImageToolIO.load(url, maxSide: Self.side) {
-            made = (loaded.image, full, false)
+            made = Entry(picture: loaded.image, size: full, isPDF: false)
         }
-        if let made { lock.withLock { pictures[url] = made } }
+        guard let made else { return nil }
+        lock.withLock {
+            // One version per file: an older one goes.
+            if let old = current[version.path], old != key { cache.removeObject(forKey: old) }
+            current[version.path] = key
+            cache.setObject(made, forKey: key, cost: made.picture.bytesPerRow * made.picture.height)
+        }
         return made
     }
 
-    private func salientRect(_ url: URL, _ picture: CGImage) -> CGRect? {
-        if let s = lock.withLock({ salient[url] }) { return s }
-        let s = VisionTools.salientRect(picture)
-        lock.withLock { salient[url] = .some(s) }
+    private func salientRect(_ entry: Entry) -> CGRect? {
+        if let s = lock.withLock({ entry.salient }) { return s }
+        let s = VisionTools.salientRect(entry.picture)
+        lock.withLock { entry.salient = .some(s) }
         return s
     }
 
     /// Trim box in picture pixels. For a PDF, the ink of the picture itself (white paper): close enough for a preview.
-    private func trimRect(_ url: URL, _ picture: CGImage, fuzz: Int, isPDF: Bool, pixelsPerUnit: CGFloat) -> CGRect? {
-        let key = "\(url.path)|\(fuzz)"
-        if let t = lock.withLock({ trims[key] }) { return t }
+    private func trimRect(_ entry: Entry, fuzz: Int, pixelsPerUnit: CGFloat) -> CGRect? {
+        if let t = lock.withLock({ entry.trims[fuzz] }) { return t }
         var box: CGRect?
-        if let bmp = ImageToolIO.rgba(picture) {
-            if isPDF {
+        if let bmp = ImageToolIO.rgba(entry.picture) {
+            if entry.isPDF {
                 var gray = [UInt8](repeating: 255, count: bmp.width * bmp.height)
                 for i in 0..<gray.count {
                     let r = Int(bmp.pixels[i * 4]), g = Int(bmp.pixels[i * 4 + 1]), b = Int(bmp.pixels[i * 4 + 2])
@@ -103,7 +142,7 @@ final class CropAnalysis: @unchecked Sendable {
                 box = EdgeDetection.contentBox(rgba: bmp.pixels, width: bmp.width, height: bmp.height, fuzz: fuzz)
             }
         }
-        lock.withLock { trims[key] = .some(box) }
+        lock.withLock { entry.trims[fuzz] = .some(box) }
         return box
     }
 
@@ -170,6 +209,8 @@ struct CropList: View {
         .alternatingRowBackgrounds()
         .onDeleteCommand { store.remove(store.selection) }
         .animation(.smooth(duration: 0.2), value: store.items.map(\.id))
+        // A file that leaves the list leaves the preview cache too (also those removed while another tool was shown).
+        .onChange(of: store.items.map(\.url), initial: true) { _, urls in CropAnalysis.shared.keep(only: urls) }
     }
 }
 
