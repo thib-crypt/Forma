@@ -98,19 +98,25 @@ enum YtDlpArguments {
         return a
     }
 
+    /// True when yt-dlp's `--help` lists `--js-runtimes` (versions from late 2025 on).
+    static func helpListsJSRuntimes(_ help: String) -> Bool {
+        help.range(of: #"(^|\s)--js-runtimes(\s|$)"#, options: .regularExpression) != nil
+    }
+
     /// Reads a link without downloading (title, formats, subtitles).
     static func probe(_ link: String, jsRuntime: (name: String, path: String)?, ffmpeg: String?, cacheDir: String? = nil) -> [String] {
         common(jsRuntime: jsRuntime, ffmpeg: ffmpeg, cacheDir: cacheDir) + ["-J", "--", link]
     }
 
-    /// Downloads one link into `folder` as `<base>.<ext>`. Partial files wait in `tempFolder` (kept between runs, so a
-    /// stopped download picks up where it was); only whole files reach `folder`.
-    static func download(_ link: String, quality: DownloadQuality, av1: Bool, base: String, folder: String,
-                         tempFolder: String, subtitleLanguage: String?, subtitleFormat: String = "srt",
+    /// Downloads one link into its own folder (see `DownloadWorkspace`), as `video.<ext>` beside its partial files and
+    /// subtitles. yt-dlp writes nowhere else: Forma moves the finished file out itself. The folder is kept between
+    /// attempts, so a stopped download picks up where it was.
+    static func download(_ link: String, quality: DownloadQuality, av1: Bool, folder: String,
+                         subtitleLanguage: String?, subtitleFormat: String = "srt",
                          jsRuntime: (name: String, path: String)?, ffmpeg: String?, cacheDir: String? = nil) -> [String] {
         var a = common(jsRuntime: jsRuntime, ffmpeg: ffmpeg, cacheDir: cacheDir)
         a += formatSelection(quality, av1: av1)
-        a += ["-P", "home:\(folder)", "-P", "temp:\(tempFolder)", "-o", "\(templateEscaped(base)).%(ext)s",
+        a += ["-P", "home:\(folder)", "-o", "\(templateEscaped(DownloadWorkspace.stem)).%(ext)s",
               "--continue", "--no-mtime", "--newline", "--progress",
               "--progress-template", "download:\(progressPrefix)%(progress)j",
               "--progress-template", "postprocess:\(postprocessPrefix)%(progress.status)s %(progress.postprocessor)s",
@@ -165,6 +171,24 @@ enum YtDlpProgressParser {
         case "VideoRemuxer", "VideoConvertor", "FFmpegVideoRemuxer", "FFmpegVideoConvertor": "Conversion…"
         default: "Finalisation…"
         }
+    }
+}
+
+// MARK: - Progress rate
+
+/// Lets progress through at most once every `interval` seconds, plus the last step. A fast download reads thousands of
+/// chunks a second (the transcription model is 574 MB): one update to the main thread for each would flood it.
+struct ProgressGate: Sendable {
+    let interval: TimeInterval
+    private var last: Date?
+
+    init(interval: TimeInterval = 0.1) { self.interval = interval }
+
+    /// True when an update at `now` goes through. `final`: the last step, always let through.
+    mutating func allows(at now: Date = Date(), final: Bool = false) -> Bool {
+        if !final, let last, now.timeIntervalSince(last) < interval { return false }
+        last = now
+        return true
     }
 }
 
@@ -243,6 +267,32 @@ struct YtDlpVersion: Comparable, CustomStringConvertible, Sendable {
         guard parts.count >= 3, parts.allSatisfy({ $0 != nil }) else { return nil }
         components = parts.map { $0! }
         description = t
+    }
+
+    /// The release day (yt-dlp numbers its versions by date), in UTC.
+    var releaseDate: Date? {
+        guard components.count >= 3, components[0] >= 2000, (1...12).contains(components[1]), (1...31).contains(components[2]) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
+        return calendar.date(from: DateComponents(year: components[0], month: components[1], day: components[2]))
+    }
+
+    /// Released more than `days` ago. Sites change often, and an old yt-dlp fails on some of them: the window
+    /// suggests an update (no network needed, the version is a date).
+    func isOutdated(now: Date = Date(), days: Int = 60) -> Bool {
+        guard let date = releaseDate else { return false }
+        return now.timeIntervalSince(date) > Double(days) * 86_400
+    }
+
+    /// Which yt-dlp to use among `versions` (Forma's copy listed first): the newest. The first wins a tie, and one
+    /// that gave no version loses to any that did (a broken copy). nil when the list is empty.
+    static func newest(_ versions: [YtDlpVersion?]) -> Int? {
+        var best: Int?
+        for (i, v) in versions.enumerated() {
+            guard let b = best else { best = i; continue }
+            if let v, versions[b].map({ v > $0 }) ?? true { best = i }
+        }
+        return best
     }
 
     static func < (a: YtDlpVersion, b: YtDlpVersion) -> Bool {
@@ -333,7 +383,87 @@ enum DownloadLinks {
     }
 }
 
+// MARK: - Workspace
+
+/// Each download works in a folder of its own, in Forma's caches: yt-dlp writes there and nowhere else, so a file of
+/// the user's with the same title can never be taken for the download (« already downloaded »), converted or deleted.
+/// The finished file is then moved to the destination under a free name. The folder stays after a stop or a failure,
+/// so that the next attempt resumes, and goes once the link is done.
+enum DownloadWorkspace {
+    /// Every file of a download is named after this in its folder: `video.mp4`, `video.fr.srt`, `video.f137.mp4.part`.
+    static let stem = "video"
+
+    /// Name of the folder of a link at a quality: the SHA-256 of both, in full. Two links of one site, or one link at
+    /// two qualities, never share a folder (the first name kept only about 36 bytes of the link, and no quality).
+    static func key(link: String, quality: DownloadQuality) -> String {
+        SHA256.hash(data: Data("\(link)\n\(quality.rawValue)".utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static let hexDigits = Set("0123456789abcdef")
+
+    /// Whether a folder left in Forma's download cache can go, `idle` seconds after its last change. A folder named
+    /// after a key waits 30 days for its download to be resumed. Any other folder (an old name from before the
+    /// SHA-256 keys, whose partial files the new names cannot resume; the folder of its own of a run that ended
+    /// without cleaning up) goes after an hour without change. A folder a run holds is skipped by the caller.
+    static func isStale(name: String, idle: TimeInterval) -> Bool {
+        let isKey = name.count == 64 && name.allSatisfy(hexDigits.contains)
+        return idle > (isKey ? 30 * 86_400 : 3_600)
+    }
+
+    /// Containers a download can end in, the most likely first.
+    static let mediaExtensions = ["mp4", "m4a", "mov", "m4v", "mkv", "webm", "mp3", "aac", "opus", "ogg", "oga", "flac",
+                                  "wav", "flv", "3gp", "avi", "ts"]
+    static let subtitleExtensions: Set<String> = ["srt", "vtt", "ass", "ssa", "ttml", "srv1", "srv2", "srv3", "json3", "lrc", "sbv"]
+
+    private static func parts(_ name: String) -> [Substring] { name.split(separator: ".", omittingEmptySubsequences: false) }
+
+    /// The finished download among the names in its folder: `video.<container>`, exactly. Partial files (`.part`,
+    /// `.ytdl`), streams waiting to be merged (`video.f137.mp4`), subtitles and Forma's own files (`.lock`, `.forma-…`)
+    /// are not it.
+    static func result(in names: [String]) -> String? {
+        let found = names.filter { name in
+            let p = parts(name)
+            return p.count == 2 && p[0] == stem && mediaExtensions.contains(p[1].lowercased())
+        }
+        return found.min { a, b in
+            (mediaExtensions.firstIndex(of: String(parts(a)[1]).lowercased()) ?? .max)
+                < (mediaExtensions.firstIndex(of: String(parts(b)[1]).lowercased()) ?? .max)
+        }
+    }
+
+    /// A subtitle file of the download: `video.<langue>.<format>`.
+    static func isSubtitle(_ name: String) -> Bool {
+        let p = parts(name)
+        return p.count >= 3 && p[0] == stem && !p[1].isEmpty && subtitleExtensions.contains(p[p.count - 1].lowercased())
+    }
+
+    /// The site's subtitles saved in the folder, in `format` (`video.fr.srt`).
+    static func subtitles(in names: [String], format: String) -> [String] {
+        names.filter { isSubtitle($0) && parts($0).last?.lowercased() == format.lowercased() }.sorted()
+    }
+
+    /// True when `path` is inside `folder`: a path that yt-dlp reports is only used there. Both are standardized
+    /// (`..`, `/private`), so a path that climbs out is not inside.
+    static func contains(folder: String, path: String) -> Bool {
+        let f = (folder as NSString).standardizingPath, p = (path as NSString).standardizingPath
+        return p.hasPrefix(f.hasSuffix("/") ? f : f + "/")
+    }
+}
+
 enum DownloadNaming {
+    /// A base name free in the destination for every extension the download writes there (the video, and its
+    /// transcript): `Titre`, else `Titre 2`, `Titre 3`… The video and its transcript keep one name, and no file
+    /// already there is replaced. `taken` gets a file name.
+    static func freeBase(_ base: String, exts: [String], taken: (String) -> Bool) -> String {
+        var candidate = base
+        var n = 2
+        while exts.contains(where: { taken($0.isEmpty ? candidate : "\(candidate).\($0)") }) {
+            candidate = "\(base) \(n)"
+            n += 1
+        }
+        return candidate
+    }
+
     /// A file name from a video's title: no path separators or control characters, no leading dot, spaces
     /// collapsed, at most 180 bytes (room for ` 2`, `.en.srt`…). "Vidéo" when nothing is left.
     static func base(title: String?) -> String {

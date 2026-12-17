@@ -35,6 +35,9 @@ final class FileDownloader: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     private var total: Int64?
     private var failure: Error?
     private var continuation: CheckedContinuation<Void, Error>?
+    /// At most ten progress calls a second (callers hop to the main thread for each), and always the last one.
+    private var gate = ProgressGate()
+    private var unsent = false
 
     private init(destination: URL, expectedBytes: Int64?, progress: @escaping Progress) {
         self.destination = destination
@@ -146,8 +149,8 @@ final class FileDownloader: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        let (w, t): (Int64, Int64?) = lock.withLock {
-            guard let handle, failure == nil else { return (written, total) }
+        let update: (Int64, Int64?)? = lock.withLock {
+            guard let handle, failure == nil else { return nil }
             do {
                 try handle.write(contentsOf: data)
                 written += Int64(data.count)
@@ -155,10 +158,13 @@ final class FileDownloader: NSObject, URLSessionDataDelegate, @unchecked Sendabl
                 let full = (error as NSError).code == NSFileWriteOutOfSpaceError || (error as NSError).code == Int(ENOSPC)
                 failure = full ? FetchError.diskFull : FetchError.cannotSave(error.localizedDescription)
                 dataTask.cancel()
+                return nil
             }
-            return (written, total)
+            let send = gate.allows(final: total.map { written >= $0 } ?? false)
+            unsent = !send
+            return send ? (written, total) : nil
         }
-        progress(w, t)
+        if let (w, t) = update { progress(w, t) }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -178,6 +184,13 @@ final class FileDownloader: NSObject, URLSessionDataDelegate, @unchecked Sendabl
                 .dnsLookupFailed].contains(code) { return (c, FetchError.offline) }
             return (c, FetchError.cannotSave(error.localizedDescription))
         }
+        // The last bytes, if the gate held their update back (size unknown, or a chunk just after the previous one).
+        let last: (Int64, Int64?)? = lock.withLock {
+            guard result == nil, unsent else { return nil }
+            unsent = false
+            return (written, total)
+        }
+        if let (w, t) = last { progress(w, t) }
         if let result { c?.resume(throwing: result) } else { c?.resume() }
     }
 }

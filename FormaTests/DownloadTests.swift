@@ -27,8 +27,8 @@ struct YtDlpArgumentTests {
     }
 
     @Test func downloadArguments() {
-        let a = YtDlpArguments.download("https://example.com/v", quality: .p480, av1: false, base: "100% vrai",
-                                        folder: "/out", tempFolder: "/tmp/part", subtitleLanguage: "en",
+        let a = YtDlpArguments.download("https://example.com/v", quality: .p480, av1: false,
+                                        folder: "/cache/Downloads/abc", subtitleLanguage: "en",
                                         jsRuntime: ("node", "/opt/homebrew/bin/node"), ffmpeg: "/opt/homebrew/bin/ffmpeg",
                                         cacheDir: "/cache")
         #expect(a.prefix(3) == ["--ignore-config", "--no-playlist", "--color"])
@@ -37,17 +37,35 @@ struct YtDlpArgumentTests {
         #expect(value("--js-runtimes") == "node:/opt/homebrew/bin/node")
         #expect(value("--ffmpeg-location") == "/opt/homebrew/bin/ffmpeg")
         #expect(value("--cache-dir") == "/cache")
-        #expect(value("-o") == "100%% vrai.%(ext)s")
-        #expect(a.contains("home:/out") && a.contains("temp:/tmp/part"))
+        // Everything in the download's own folder, under a fixed name: never the destination, never the title.
+        #expect(value("-o") == "video.%(ext)s")
+        #expect(value("-P") == "home:/cache/Downloads/abc")
+        #expect(a.filter { $0 == "-P" }.count == 1)
+        #expect(!a.contains { $0.hasPrefix("temp:") })
         #expect(a.contains("--continue") && a.contains("--newline") && !a.contains("--no-part"))
         #expect(value("--sub-langs") == "en")
         #expect(value("--convert-subs") == "srt")
         #expect(a.contains("--write-subs"))
         #expect(a.contains("after_move:FORMA-FILE %(filepath)s"))
-        let none = YtDlpArguments.download("https://example.com/v", quality: .best, av1: false, base: "x", folder: "/o",
-                                           tempFolder: "/t", subtitleLanguage: nil, jsRuntime: nil, ffmpeg: nil)
+        let none = YtDlpArguments.download("https://example.com/v", quality: .best, av1: false, folder: "/o",
+                                           subtitleLanguage: nil, jsRuntime: nil, ffmpeg: nil)
         #expect(!none.contains("--write-subs") && !none.contains("--js-runtimes"))
         #expect(YtDlpArguments.probe("https://e.com/v", jsRuntime: nil, ffmpeg: nil).suffix(3) == ["-J", "--", "https://e.com/v"])
+    }
+
+    @Test func jsRuntimesOnlyForAYtDlpThatKnowsTheOption() {
+        let recent = """
+            --plugin-dirs DIR               Path to an additional directory
+            --js-runtimes RUNTIME[:PATH]    Additional JavaScript runtime to enable
+            --no-js-runtimes                Clear JavaScript runtimes to enable
+        """
+        #expect(YtDlpArguments.helpListsJSRuntimes(recent))
+        let old = """
+            --plugin-dirs PATH              Path to an additional directory
+            --no-js-runtimes                (not a real option, but must not count)
+        """
+        #expect(!YtDlpArguments.helpListsJSRuntimes(old))
+        #expect(!YtDlpArguments.helpListsJSRuntimes(""))
     }
 
     @Test func progressLines() {
@@ -69,6 +87,33 @@ struct YtDlpArgumentTests {
         #expect(n > a)
         #expect(YtDlpVersion("abc") == nil)
         #expect(b.description == "2024.11.18")
+    }
+
+    @Test func outdatedVersionsAreDatedWithoutTheNetwork() {
+        let utc = TimeZone(identifier: "UTC")!
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = utc
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 17))!
+        let old = YtDlpVersion("2024.11.18")!
+        #expect(old.releaseDate == calendar.date(from: DateComponents(year: 2024, month: 11, day: 18)))
+        #expect(old.isOutdated(now: now))
+        #expect(!YtDlpVersion("2026.12.12")!.isOutdated(now: now))
+        #expect(!YtDlpVersion("2026.11.01.232453")!.isOutdated(now: now))
+        #expect(YtDlpVersion("2026.10.01")!.isOutdated(now: now))
+        #expect(YtDlpVersion("1.2.3")?.releaseDate == nil)
+        #expect(YtDlpVersion("1.2.3")?.isOutdated(now: now) == false)
+    }
+
+    @Test func theNewestYtDlpIsUsedFormasCopyWinsATie() {
+        let managed = YtDlpVersion("2026.12.12"), path = YtDlpVersion("2024.11.18"), brew = YtDlpVersion("2026.12.13")
+        #expect(YtDlpVersion.newest([managed, path]) == 0)
+        #expect(YtDlpVersion.newest([managed, brew, path]) == 1)
+        #expect(YtDlpVersion.newest([YtDlpVersion("2026.12.12"), YtDlpVersion("2026.12.12")]) == 0)
+        // Forma's copy gave no version (broken): a working one is used instead.
+        #expect(YtDlpVersion.newest([nil, path]) == 1)
+        #expect(YtDlpVersion.newest([nil]) == 0)
+        #expect(YtDlpVersion.newest([]) == nil)
+        #expect(YtDlpVersion.newest([path, nil]) == 0)
     }
 
     @Test func checksumsListing() {
@@ -201,5 +246,102 @@ struct DownloadLinkTests {
         let p = try VideoProbe(json: Data(json.utf8))
         #expect(p.allProtected)
         #expect(p.pick(.best, av1: false).video == nil)
+    }
+}
+
+@Suite("Télécharger une vidéo · dossier de travail et noms")
+struct DownloadWorkspaceTests {
+    @Test func eachLinkAndQualityHasItsOwnFolder() {
+        let a = "https://www.youtube.com/watch?v=dQw4w9WgXcQ", b = "https://www.youtube.com/watch?v=dQw4w9WgXcR"
+        let key = DownloadWorkspace.key(link: a, quality: .p720)
+        #expect(key.count == 64 && key.allSatisfy { "0123456789abcdef".contains($0) })
+        #expect(key == DownloadWorkspace.key(link: a, quality: .p720))
+        // Same site, same long prefix: the old key (36 bytes of the link) gave both links one folder.
+        #expect(key != DownloadWorkspace.key(link: b, quality: .p720))
+        // One link at two qualities: two folders (the old key ignored the quality).
+        #expect(key != DownloadWorkspace.key(link: a, quality: .p1080))
+        #expect(DownloadWorkspace.key(link: a, quality: .audioOnly) != DownloadWorkspace.key(link: a, quality: .best))
+    }
+
+    @Test func leftFoldersThatCanGo() {
+        let key = DownloadWorkspace.key(link: "https://e.com/v", quality: .best)
+        let hour: TimeInterval = 3_600, day: TimeInterval = 86_400
+        // A key folder waits a month for its download to be resumed.
+        #expect(!DownloadWorkspace.isStale(name: key, idle: 29 * day))
+        #expect(DownloadWorkspace.isStale(name: key, idle: 31 * day))
+        // Old names (base64 of the link, before SHA-256) and folders of their own go after an hour without change.
+        let old = "aHR0cHM6Ly93d3cueW91dHViZS5jb20vd2F0Y2g_dj1kUXc0"
+        #expect(!DownloadWorkspace.isStale(name: old, idle: 0.5 * hour))
+        #expect(DownloadWorkspace.isStale(name: old, idle: 2 * hour))
+        #expect(DownloadWorkspace.isStale(name: key + "." + UUID().uuidString, idle: 2 * hour))
+        #expect(!DownloadWorkspace.isStale(name: key.uppercased(), idle: 0))
+    }
+
+    @Test func theResultIsExactlyVideoDotContainer() {
+        // Partial files, streams waiting for the merge, subtitles and Forma's own files are not the result.
+        let names = [".lock", "video.f137.mp4", "video.f140.m4a.part", "video.fr.srt", "video.mp4.ytdl", ".forma-1.mp4",
+                     "video.webm"]
+        #expect(DownloadWorkspace.result(in: names) == "video.webm")
+        #expect(DownloadWorkspace.result(in: names + ["video.mp4"]) == "video.mp4")
+        #expect(DownloadWorkspace.result(in: ["video.mp4.part", "video.f137.mp4", "Live.webm"]) == nil)
+        #expect(DownloadWorkspace.result(in: ["video.m4a"]) == "video.m4a")
+        #expect(DownloadWorkspace.result(in: ["video.txt"]) == nil)
+    }
+
+    @Test func subtitlesOfTheDownloadOnly() {
+        let names = ["video.fr.srt", "video.en.vtt", "video.fr.srt.part", "video.mp4", "Live.fr.srt", "video.srt", "autre.fr.srt"]
+        #expect(DownloadWorkspace.subtitles(in: names, format: "srt") == ["video.fr.srt"])
+        #expect(DownloadWorkspace.subtitles(in: names, format: "vtt") == ["video.en.vtt"])
+        #expect(DownloadWorkspace.isSubtitle("video.pt-BR.vtt"))
+        #expect(!DownloadWorkspace.isSubtitle("video.f137.mp4"))
+        #expect(!DownloadWorkspace.isSubtitle("video.fr.srt.part"))
+        #expect(!DownloadWorkspace.isSubtitle("Live.fr.srt"))
+    }
+
+    @Test func onlyPathsInsideTheFolderAreTrusted() {
+        let folder = "/Users/u/Library/Caches/Forma/Downloads/abc"
+        #expect(DownloadWorkspace.contains(folder: folder, path: folder + "/video.mp4"))
+        #expect(DownloadWorkspace.contains(folder: folder + "/", path: folder + "/video.mp4"))
+        #expect(!DownloadWorkspace.contains(folder: folder, path: "/Users/u/Downloads/Live.webm"))
+        #expect(!DownloadWorkspace.contains(folder: folder, path: folder + "/../abd/video.mp4"))
+        #expect(!DownloadWorkspace.contains(folder: folder, path: folder + "x/video.mp4"))
+        #expect(!DownloadWorkspace.contains(folder: folder, path: folder))
+    }
+
+    @Test func theVideoAndItsTranscriptShareAFreeName() {
+        // The user's « Live.webm » and « Live.fr.srt » do not matter: Forma writes « Live.mp4 » and « Live.srt ».
+        var taken: Set<String> = ["live.webm", "live.fr.srt"]
+        func free(_ exts: [String]) -> String { DownloadNaming.freeBase("Live", exts: exts) { taken.contains($0.lowercased()) } }
+        #expect(free(["mp4", "srt"]) == "Live")
+        // « Live.srt » taken: the video moves to « Live 2 » as well, so that both keep one name.
+        taken.insert("live.srt")
+        #expect(free(["mp4", "srt"]) == "Live 2")
+        #expect(free(["mp4"]) == "Live")
+        taken.formUnion(["live.mp4", "live 2.mp4"])
+        #expect(free(["mp4"]) == "Live 3")
+        #expect(free(["m4a"]) == "Live")
+    }
+}
+
+@Suite("Téléchargements · rythme de la progression")
+struct ProgressGateTests {
+    @Test func atMostTenUpdatesASecondAndAlwaysTheLast() {
+        var gate = ProgressGate(interval: 0.1)
+        let t0 = Date(timeIntervalSinceReferenceDate: 1_000)
+        // 1 000 chunks over one second: about ten updates, not a thousand.
+        var sent = 0
+        for i in 0..<1_000 where gate.allows(at: t0.addingTimeInterval(Double(i) / 1_000)) { sent += 1 }
+        #expect(sent >= 9 && sent <= 11)
+        // The last step goes through even right after another one.
+        let last = gate.allows(at: t0.addingTimeInterval(1.0001), final: true)
+        let tooSoon = gate.allows(at: t0.addingTimeInterval(1.001))
+        let later = gate.allows(at: t0.addingTimeInterval(1.2))
+        #expect(last && !tooSoon && later)
+    }
+
+    @Test func theFirstUpdateGoesThrough() {
+        var gate = ProgressGate()
+        let first = gate.allows()
+        #expect(first)
     }
 }
