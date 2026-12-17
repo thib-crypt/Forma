@@ -21,12 +21,33 @@ struct MediaInfo: Codable, Equatable, Sendable {
     var pixelFormat: String?
     var rotation = 0
     var videoDuration: Double = 0
+    /// Time base of the video stream (`1/15360`, `1/600`): clips copied end to end must share it.
+    var videoTimeBase: String?
+    /// Profile of the video codec (`High`, `Main 10`, `HQ`…).
+    var videoProfile: String?
+    /// Shape of a pixel (`4:3` for HDV, `64:45` for wide PAL DV), nil when the pixels are square or nobody says.
+    var pixelAspect: String?
+    /// Colour tags of the video stream (ffprobe's names), nil when unknown.
+    var colorTransfer: String?
+    var colorPrimaries: String?
+    var colorSpace: String?
+    var colorRange: String?
+    /// Fingerprint of the codec's setup (SPS/PPS, VPS…): ffprobe's `extradata_hash`. A copy keeps only the first's.
+    var videoSetup: String?
 
     // First audio stream
     var audioCodec: String?
     var sampleRate = 0
     var channels = 0
     var audioDuration: Double = 0
+    /// AAC profile (`LC`, `HE-AAC`…).
+    var audioProfile: String?
+    /// Sample format as decoded (`s16`, `s32p`, `fltp`…) and bits really used (16, 24), 0 when unknown.
+    var sampleFormat: String?
+    var bitsPerSample = 0
+    var audioTimeBase: String?
+    /// Fingerprint of the audio codec's setup (AudioSpecificConfig, ALAC cookie, STREAMINFO…).
+    var audioSetup: String?
 
     var hasCoverArt = false
     /// Container tags, keys in lower case.
@@ -41,6 +62,111 @@ struct MediaInfo: Codable, Equatable, Sendable {
 
     /// Length of the picture (the container's length when the stream does not say).
     var pictureDuration: Double { videoDuration > 0 ? videoDuration : duration }
+
+    /// Width over height of one pixel (1 for square pixels).
+    var pixelAspectRatio: Double {
+        guard let p = pixelAspect else { return 1 }
+        let parts = p.split(separator: ":").compactMap { Double($0) }
+        guard parts.count == 2, parts[0] > 0, parts[1] > 0 else { return 1 }
+        return parts[0] / parts[1]
+    }
+
+    var hasSquarePixels: Bool { abs(pixelAspectRatio - 1) < 0.001 }
+
+    /// Size as seen on screen: rotation applied, and non-square pixels stretched (1440 × 1080 HDV shows 1920 × 1080).
+    var displayWidth: Int {
+        guard !hasSquarePixels, rotation % 180 == 0 else { return width }
+        return max(2, Int((Double(width) * pixelAspectRatio / 2).rounded()) * 2)
+    }
+
+    var displayHeight: Int {
+        guard !hasSquarePixels, rotation % 180 != 0 else { return height }
+        return max(2, Int((Double(height) * pixelAspectRatio / 2).rounded()) * 2)
+    }
+
+    /// HDR: HLG (iPhone, Dolby Vision 8.4 included) or PQ (HDR10).
+    var isHDR: Bool { ["arib-std-b67", "smpte2084"].contains(colorTransfer ?? "") }
+
+    /// BT.2020 colours (HDR or not): they look washed out or wrong once tagged BT.709 without a conversion.
+    var isWideGamut: Bool { colorPrimaries == "bt2020" || ["bt2020nc", "bt2020c"].contains(colorSpace ?? "") }
+
+    /// The picture has to be converted to BT.709 SDR to sit in an ordinary film.
+    var needsSDRConversion: Bool { isHDR || isWideGamut }
+
+    /// Bits per sample of the sound, as far as the file says (0 when it does not: AAC, MP3…).
+    var audioBits: Int {
+        if bitsPerSample > 0 { return bitsPerSample }
+        guard let c = audioCodec else { return 0 }
+        for (tag, bits) in [("8", 8), ("16", 16), ("24", 24), ("32", 32), ("64", 64)] where c.hasPrefix("pcm_") && c.contains(tag) {
+            return bits
+        }
+        return 0
+    }
+}
+
+extension MediaInfo {
+    /// Reads ffprobe's JSON (`-show_format -show_streams -show_chapters`, with `-show_data_hash sha256` for the codec
+    /// setups).
+    init(ffprobe json: [String: Any]) {
+        self.init()
+        func double(_ v: Any?) -> Double { (v as? String).flatMap(Double.init) ?? (v as? Double) ?? (v as? Int).map(Double.init) ?? 0 }
+        func int(_ v: Any?) -> Int { (v as? Int) ?? (v as? String).flatMap { Int($0) } ?? 0 }
+        /// A value ffprobe prints when it knows it (not `unknown`, `N/A`…).
+        func known(_ v: Any?) -> String? {
+            guard let s = (v as? String)?.trimmingCharacters(in: .whitespaces), !s.isEmpty,
+                  !["unknown", "unspecified", "n/a", "reserved", "0/0"].contains(s.lowercased()) else { return nil }
+            return s
+        }
+        if let f = json["format"] as? [String: Any] {
+            duration = double(f["duration"])
+            container = f["format_name"] as? String
+            for (k, v) in (f["tags"] as? [String: Any]) ?? [:] { if let s = v as? String { tags[k.lowercased()] = s } }
+        }
+        for s in (json["streams"] as? [[String: Any]]) ?? [] {
+            let type = s["codec_type"] as? String
+            let attached = ((s["disposition"] as? [String: Any])?["attached_pic"] as? Int) == 1
+            if type == "video" && attached { hasCoverArt = true; continue }
+            if type == "video", videoCodec == nil {
+                videoCodec = s["codec_name"] as? String
+                var w = int(s["width"]), h = int(s["height"])
+                var turn = 0
+                for side in (s["side_data_list"] as? [[String: Any]]) ?? [] {
+                    if let r = side["rotation"] as? Int { turn = r } else if let r = side["rotation"] as? Double { turn = Int(r) }
+                }
+                if turn == 0, let r = (s["tags"] as? [String: Any])?["rotate"] as? String { turn = Int(r) ?? 0 }
+                if abs(turn) % 180 == 90 { swap(&w, &h) }
+                width = w; height = h; rotation = ((turn % 360) + 360) % 360
+                let avg = s["avg_frame_rate"] as? String
+                frameRate = MediaFormatting.fps(avg) > 0 ? avg : s["r_frame_rate"] as? String
+                pixelFormat = s["pix_fmt"] as? String
+                videoDuration = double(s["duration"])
+                videoTimeBase = known(s["time_base"])
+                videoProfile = known(s["profile"])
+                if let sar = known(s["sample_aspect_ratio"]), sar != "1:1", !sar.hasPrefix("0:") { pixelAspect = sar }
+                colorTransfer = known(s["color_transfer"])
+                colorPrimaries = known(s["color_primaries"])
+                colorSpace = known(s["color_space"])
+                colorRange = known(s["color_range"])
+                videoSetup = known(s["extradata_hash"])
+            } else if type == "audio", audioCodec == nil {
+                audioCodec = s["codec_name"] as? String
+                sampleRate = int(s["sample_rate"])
+                channels = int(s["channels"])
+                audioDuration = double(s["duration"])
+                audioProfile = known(s["profile"])
+                sampleFormat = known(s["sample_fmt"])
+                bitsPerSample = int(s["bits_per_raw_sample"])
+                if bitsPerSample == 0 { bitsPerSample = int(s["bits_per_sample"]) }
+                audioTimeBase = known(s["time_base"])
+                audioSetup = known(s["extradata_hash"])
+            }
+        }
+        if duration == 0 { duration = max(videoDuration, audioDuration) }
+        for c in (json["chapters"] as? [[String: Any]]) ?? [] {
+            let title = ((c["tags"] as? [String: Any])?["title"] as? String)
+            chapters.append(MediaChapter(start: double(c["start_time"]), end: double(c["end_time"]), title: title))
+        }
+    }
 }
 
 /// A chapter marker, in seconds from the start of the file.
@@ -92,9 +218,10 @@ enum ConcatPath: Equatable, Sendable {
 }
 
 enum ConcatPlanner {
-    /// Video: copied when every clip has the same codec, size, frame rate and pixel format, and the same sound (or
-    /// none at all), and the output container takes that codec. Otherwise everything is brought to the first clip's
-    /// canvas and encoded again.
+    /// Video: copied when every clip has the same codec, size, pixel shape, frame rate, pixel format, colours, profile,
+    /// time base and codec setup (the container keeps only the first clip's), and the same sound (or none at all), and
+    /// the output container takes that codec. Two clips from the same camera pass, HDR ones too. Otherwise everything
+    /// is brought to the first clip's canvas and encoded again.
     static func video(_ clips: [MediaInfo], outputExt: String) -> ConcatPath {
         guard let first = clips.first, first.hasVideo else { return .reencode("le premier fichier n'a pas d'image") }
         for (n, c) in clips.enumerated().dropFirst() {
@@ -105,11 +232,27 @@ enum ConcatPlanner {
             if c.width != first.width || c.height != first.height {
                 return .reencode("définitions différentes (\(first.width) × \(first.height) et \(c.width) × \(c.height))")
             }
+            if c.pixelAspect != first.pixelAspect {
+                return .reencode("pixels de formes différentes (\(pixelLabel(first)) et \(pixelLabel(c)))")
+            }
             if abs(c.fps - first.fps) > 0.01 {
                 return .reencode("cadences différentes (\(MediaFormatting.fpsLabel(first.fps)) et \(MediaFormatting.fpsLabel(c.fps)) im/s)")
             }
+            if c.isHDR != first.isHDR { return .reencode("vidéos SDR et HDR mélangées") }
             if let a = first.pixelFormat, let b = c.pixelFormat, a != b { return .reencode("formats de pixels différents (\(a) et \(b))") }
             if c.rotation != first.rotation { return .reencode("orientations différentes") }
+            if c.colorTransfer != first.colorTransfer || c.colorPrimaries != first.colorPrimaries
+                || c.colorSpace != first.colorSpace || c.colorRange != first.colorRange {
+                let a = colorLabel(first), b = colorLabel(c)
+                return .reencode(a == b ? "étiquettes de couleur différentes" : "couleurs différentes (\(a) et \(b))")
+            }
+            if c.videoProfile != first.videoProfile {
+                return .reencode("profils différents (\(first.videoProfile ?? "inconnu") et \(c.videoProfile ?? "inconnu"))")
+            }
+            if c.videoTimeBase != first.videoTimeBase {
+                return .reencode("bases de temps différentes (\(first.videoTimeBase ?? "inconnue") et \(c.videoTimeBase ?? "inconnue"))")
+            }
+            if c.videoSetup != first.videoSetup { return .reencode("réglages d'encodage différents (clips de sources différentes)") }
         }
         let withSound = clips.filter(\.hasAudio)
         if !withSound.isEmpty {
@@ -129,13 +272,18 @@ enum ConcatPlanner {
         return .copy
     }
 
-    /// Audio: copied when every file has the same codec, sample rate and channels, and the output format takes that
-    /// codec. Otherwise everything is encoded again to the output format.
+    /// Why FLAC is never copied: its header keeps the first file's length and signature.
+    static let flacReason = "le FLAC est toujours réécrit, pour que sa durée reste juste"
+
+    /// Audio: copied when every file has the same codec, sample rate, channels, profile, bit depth and codec setup,
+    /// and the output format takes that codec. FLAC and Vorbis are never copied. Otherwise everything is encoded again
+    /// to the output format (without loss when the files and the format allow it, see `AudioReencoding`).
     static func audio(_ files: [MediaInfo], outputExt: String) -> ConcatPath {
         guard let first = files.first, first.hasAudio else { return .reencode("le premier fichier n'a pas de son") }
         if let n = files.firstIndex(where: { !$0.hasAudio }) { return .reencode("le fichier \(n + 1) n'a pas de son") }
-        if let why = soundDiffers(files) { return .reencode(why) }
         let ext = outputExt.lowercased()
+        if ext == "flac" { return .reencode(flacReason) }
+        if let why = soundDiffers(files) { return .reencode(why) }
         if let a = first.audioCodec, !containerTakes(audio: a, ext: ext) {
             return .reencode("le format \(ext.uppercased()) n'accepte pas le \(codecLabel(a)) des fichiers")
         }
@@ -154,8 +302,50 @@ enum ConcatPlanner {
             if f.channels != first.channels {
                 return "canaux différents (\(MediaFormatting.channels(first.channels)) et \(MediaFormatting.channels(f.channels)))"
             }
+            if f.audioProfile != first.audioProfile {
+                return "profils audio différents (\(first.audioProfile ?? "inconnu") et \(f.audioProfile ?? "inconnu"))"
+            }
+            if f.audioBits != first.audioBits || f.sampleFormat != first.sampleFormat {
+                if first.audioBits > 0, f.audioBits > 0, first.audioBits != f.audioBits {
+                    return "profondeurs différentes (\(first.audioBits) et \(f.audioBits) bits)"
+                }
+                return "profondeurs différentes (\(depthLabel(first)) et \(depthLabel(f)))"
+            }
+            // Both keep their own setup in their header: the first file's would be used for every packet.
+            if f.audioCodec == "flac" { return flacReason }
+            if f.audioCodec == "vorbis" { return "le Vorbis ne se copie pas d'un fichier à l'autre (chaque fichier a ses propres tables)" }
+            if f.audioTimeBase != first.audioTimeBase { return "bases de temps du son différentes" }
+            if f.audioSetup != first.audioSetup { return "réglages d'encodage du son différents (fichiers de sources différentes)" }
         }
         return nil
+    }
+
+    private static func depthLabel(_ m: MediaInfo) -> String {
+        if m.audioBits > 0 { return "\(m.audioBits) bits" }
+        return m.sampleFormat ?? "inconnue"
+    }
+
+    /// `carrés` or `4:3`.
+    static func pixelLabel(_ m: MediaInfo) -> String { m.pixelAspect.map { "pixels \($0)" } ?? "carrés" }
+
+    /// `BT.709`, `BT.2020 HLG`, `BT.2020 PQ`, `BT.601`, `non précisées`.
+    static func colorLabel(_ m: MediaInfo) -> String {
+        var parts: [String] = []
+        switch m.colorPrimaries ?? m.colorSpace {
+        case "bt709"?: parts.append("BT.709")
+        case "bt2020"?, "bt2020nc"?, "bt2020c"?: parts.append("BT.2020")
+        case "smpte170m"?, "bt470bg"?: parts.append("BT.601")
+        case "smpte432"?: parts.append("Display P3")
+        case let other?: parts.append(other)
+        case nil: break
+        }
+        switch m.colorTransfer {
+        case "arib-std-b67"?: parts.append("HLG")
+        case "smpte2084"?: parts.append("PQ")
+        default: break
+        }
+        if m.colorRange == "pc" { parts.append("pleine plage") }
+        return parts.isEmpty ? "non précisées" : parts.joined(separator: " ")
     }
 
     /// Whether a stream copy of this video codec into this container is valid.
@@ -214,12 +404,127 @@ enum ConcatPlanner {
     }
 }
 
+// MARK: - Encoding audio again without loss
+
+/// What « Fusionner l'audio » writes when the files cannot be copied: lossless files stay lossless where the format
+/// allows it (FLAC, PCM in WAV or AIFF, ALAC in M4A, M4B, MOV, MP4 or CAF), at their bit depth (16 or 24 bits).
+/// nil: the format's usual encoder (`AudioEncoding.codecArgs`, lossy for M4A, MP3…).
+enum AudioReencoding {
+    /// Codecs that keep every sample.
+    static func isLossless(_ codec: String?) -> Bool {
+        guard let c = codec else { return false }
+        return c.hasPrefix("pcm_") || ["alac", "flac", "wavpack", "tta", "ape", "mlp", "truehd", "mp4als"].contains(c)
+    }
+
+    /// 24 when a lossless input has more than 16 bits, else 16 (lossy inputs count as 16).
+    static func depth(_ inputs: [MediaInfo]) -> Int {
+        let deep = inputs.contains { m in
+            guard isLossless(m.audioCodec) else { return false }
+            if m.audioBits > 0 { return m.audioBits > 16 }
+            return ["s32", "s32p", "flt", "fltp", "dbl", "dblp", "s64", "s64p"].contains(m.sampleFormat ?? "")
+        }
+        return deep ? 24 : 16
+    }
+
+    /// The encoder arguments, or nil to use the format's usual encoder.
+    static func codecArgs(ext: String, inputs: [MediaInfo]) -> [String]? {
+        let deep = depth(inputs) > 16
+        switch ext.lowercased() {
+        case "flac", "mka": return ["-c:a", "flac", "-sample_fmt", deep ? "s32" : "s16"]
+        case "wav": return ["-c:a", deep ? "pcm_s24le" : "pcm_s16le"]
+        case "aiff", "aif": return ["-c:a", deep ? "pcm_s24be" : "pcm_s16be"]
+        case "caf": return ["-c:a", "alac", "-sample_fmt", deep ? "s32p" : "s16p"]
+        case "m4a", "m4b", "mp4", "mov":
+            guard !inputs.isEmpty, inputs.allSatisfy({ isLossless($0.audioCodec) }) else { return nil }
+            return ["-c:a", "alac", "-sample_fmt", deep ? "s32p" : "s16p"]
+        default: return nil
+        }
+    }
+
+    /// The encoding keeps every sample of these inputs (they are lossless and the format is too).
+    static func keepsEverything(ext: String, inputs: [MediaInfo]) -> Bool {
+        !inputs.isEmpty && inputs.allSatisfy { isLossless($0.audioCodec) } && codecArgs(ext: ext, inputs: inputs) != nil
+    }
+}
+
+// MARK: - Square pixels and SDR colours
+
+/// What a clip's picture needs before it is placed in a film: square pixels (HDV, DV and DVD store them stretched),
+/// and BT.709 SDR colours (an iPhone films in HDR: HLG, BT.2020). Used by « Diaporama » and « Assembler des vidéos »
+/// when they encode.
+struct VideoFix: Equatable, Sendable {
+    /// Non-square pixels: the picture is first widened to its displayed shape.
+    var squarePixels = false
+    /// The zscale + tonemap chain that brings an HDR or BT.2020 picture to BT.709 SDR; nil when nothing is needed or
+    /// when this ffmpeg cannot do it (no zscale).
+    var toSDR: String?
+    /// HDR or BT.2020 colours left as they are, for want of zscale: encoded anyway, and said in the history.
+    var unconverted = false
+    /// SDR clip: options of its main `scale` that bring it to BT.709 limited range from what the file says, or from
+    /// what players assume when it says nothing (BT.709 from 720p up, BT.601 below). Every part of the film then
+    /// agrees: otherwise ffmpeg converts an untagged clip as BT.601 when it meets BT.709 stills or HDR clips.
+    var scaleColors: String?
+
+    init() {}
+
+    /// `canConvertColors`: this ffmpeg has `zscale` and `tonemap`.
+    init(_ info: MediaInfo, canConvertColors: Bool) {
+        squarePixels = !info.hasSquarePixels
+        if info.needsSDRConversion {
+            if canConvertColors { toSDR = Self.sdrChain(info) } else { unconverted = true }
+        } else {
+            let matrix: String
+            switch info.colorSpace {
+            case "bt709"?: matrix = "bt709"
+            case "smpte170m"?: matrix = "smpte170m"
+            case "bt470bg"?: matrix = "bt470"
+            case "fcc"?: matrix = "fcc"
+            case "smpte240m"?: matrix = "smpte240m"
+            default: matrix = info.width >= 1280 || info.height >= 720 ? "bt709" : "bt601"
+            }
+            let full = info.colorRange == "pc" || (info.pixelFormat ?? "").hasPrefix("yuvj")
+            scaleColors = ":in_color_matrix=\(matrix):out_color_matrix=bt709:in_range=\(full ? "pc" : "tv"):out_range=tv"
+        }
+    }
+
+    /// What the history says when colours could not be converted.
+    static let unconvertedNote = "couleurs HDR non converties (FFmpeg sans zscale)"
+
+    /// First filter of the chain (before any scaling): `scale=…` to square pixels, or nil.
+    var head: String? { squarePixels ? "scale=trunc(iw*sar/2)*2:ih,setsar=1" : nil }
+
+    /// HLG or PQ: linear light, BT.709 primaries, Hable tone mapping without desaturation (closest to what macOS shows
+    /// for an iPhone video on an SDR screen), then BT.709 limited range, 8 bits. SDR BT.2020: the same without tone
+    /// mapping. The input's tags are given to zscale (it refuses frames that carry none).
+    static func sdrChain(_ m: MediaInfo) -> String {
+        let transfer = m.colorTransfer.flatMap { zscaleTransfers.contains($0) ? $0 : nil }
+            ?? (m.colorPrimaries == "bt2020" ? "bt2020-10" : "bt709")
+        let primaries = m.colorPrimaries.flatMap { zscalePrimaries.contains($0) ? $0 : nil } ?? "bt2020"
+        let matrix = m.colorSpace.flatMap { zscaleMatrices.contains($0) ? $0 : nil } ?? (primaries == "bt2020" ? "bt2020nc" : "bt709")
+        let range = m.colorRange == "pc" ? "pc" : "tv"
+        let input = "zscale=tin=\(transfer):pin=\(primaries):min=\(matrix):rin=\(range):t=linear:npl=100,format=gbrpf32le,zscale=p=bt709"
+        let tone = m.isHDR ? ",tonemap=hable:desat=0" : ""
+        return input + tone + ",zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+    }
+
+    /// ffprobe's names that zscale also takes.
+    static let zscaleTransfers: Set<String> = ["bt709", "bt470m", "bt470bg", "smpte170m", "smpte240m", "linear", "bt2020-10",
+                                               "bt2020-12", "smpte2084", "iec61966-2-4", "iec61966-2-1", "arib-std-b67"]
+    static let zscalePrimaries: Set<String> = ["bt709", "bt470m", "bt470bg", "smpte170m", "smpte240m", "film", "bt2020",
+                                               "smpte428", "smpte431", "smpte432"]
+    static let zscaleMatrices: Set<String> = ["bt709", "fcc", "bt470bg", "smpte170m", "smpte240m", "ycgco", "bt2020nc", "bt2020c"]
+}
+
 // MARK: - Chapter markers (ffmetadata)
 
 /// The text file ffmpeg reads to write tags and chapters (`;FFMETADATA1`).
 enum FFMetadata {
     /// Escapes `\`, `=`, `;` and `#` with a backslash; line breaks become spaces (a title stays on one line).
+    /// Backslashes at the end are dropped: ffmpeg's reader takes `\\` before a line break for an escaped line break,
+    /// and the next line (the next chapter) would join the title.
     static func escape(_ text: String) -> String {
+        var text = Substring(text)
+        while text.last == "\\" { text.removeLast() }
         var out = ""
         for ch in text {
             switch ch {
@@ -680,13 +985,18 @@ enum SlideshowGeometry {
 
     /// Video of one clip on the frame: picture scaled, cut, put on the background at its place, 30 im/s, exactly
     /// `duration` seconds. With rounded corners, `overlayInput` is a still of the frame (background outside the
-    /// rounded picture, transparent inside) laid on top.
+    /// rounded picture, transparent inside) laid on top. `fix` squares the pixels first, and brings HDR colours to
+    /// SDR once the picture has its final size (4 times fewer pixels to convert for a 4K clip in a 1080p film).
     static func clipVideoFilter(input: Int, placement p: SlideshowPlacement, canvas: CGSize, background: String,
-                                overlayInput: Int?, duration: Double, label: String) -> String {
+                                overlayInput: Int?, duration: Double, label: String, fix: VideoFix = VideoFix()) -> String {
         let d = seconds(duration)
-        var chain = "[\(input):v]setpts=PTS-STARTPTS,scale=\(p.scaleW):\(p.scaleH):flags=lanczos"
+        var chain = "[\(input):v]setpts=PTS-STARTPTS,"
+        if let head = fix.head { chain += head + "," }
+        chain += "scale=\(p.scaleW):\(p.scaleH):flags=lanczos" + (fix.scaleColors ?? "")
         if p.isCropped { chain += ",crop=\(p.visibleW):\(p.visibleH)" }
-        chain += ",setsar=1,fps=\(frameRate),pad=\(Int(canvas.width)):\(Int(canvas.height)):\(p.x):\(p.y):color=\(background)"
+        chain += ",setsar=1,fps=\(frameRate)"
+        if let sdr = fix.toSDR { chain += "," + sdr }
+        chain += ",pad=\(Int(canvas.width)):\(Int(canvas.height)):\(p.x):\(p.y):color=\(background)"
         let tail = "format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=duration=\(d),setpts=PTS-STARTPTS[\(label)]"
         if let o = overlayInput {
             return chain + "[\(label)b];[\(label)b][\(o):v]overlay=0:0:format=auto," + tail

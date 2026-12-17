@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import CoreGraphics
 import ImageIO
+import os
 import UniformTypeIdentifiers
 
 /// The audio and video tools' engine: joining clips or audio files, chapter markers, cutting an audiobook at its
@@ -17,8 +18,8 @@ enum MediaAssembly {
     /// What ffprobe reads of a file, or nil when it is not a media file ffmpeg can open.
     static func probe(_ url: URL) async -> MediaInfo? {
         guard let ffprobe = Tool.ffprobe.path,
-              let r = try? await ProcessRunner.run(ffprobe, ["-v", "error", "-print_format", "json", "-show_format",
-                                                             "-show_streams", "-show_chapters", url.path], timeout: 60),
+              let r = try? await ProcessRunner.run(ffprobe, ["-v", "error", "-print_format", "json", "-show_format", "-show_streams",
+                                                             "-show_chapters", "-show_data_hash", "sha256", url.path], timeout: 60),
               r.status == 0,
               let json = try? JSONSerialization.jsonObject(with: r.stdout) as? [String: Any] else { return nil }
         return parse(json)
@@ -39,46 +40,23 @@ enum MediaAssembly {
         }
     }
 
-    static func parse(_ json: [String: Any]) -> MediaInfo {
-        var p = MediaInfo()
-        func double(_ v: Any?) -> Double { (v as? String).flatMap(Double.init) ?? (v as? Double) ?? 0 }
-        if let f = json["format"] as? [String: Any] {
-            p.duration = double(f["duration"])
-            p.container = f["format_name"] as? String
-            for (k, v) in (f["tags"] as? [String: Any]) ?? [:] { if let s = v as? String { p.tags[k.lowercased()] = s } }
+    static func parse(_ json: [String: Any]) -> MediaInfo { MediaInfo(ffprobe: json) }
+
+    /// Whether this ffmpeg can bring HDR colours to SDR (`zscale` and `tonemap`, in Homebrew's ffmpeg). Asked once.
+    static func canConvertColors() async -> Bool {
+        if let known = colorSupport.withLock({ $0 }) { return known }
+        var ok = false
+        if let ffmpeg = Tool.ffmpeg.path, let r = try? await ProcessRunner.run(ffmpeg, ["-hide_banner", "-filters"], timeout: 20), r.status == 0 {
+            let names = Set(String(decoding: r.stdout, as: UTF8.self).split(separator: "\n").compactMap { line in
+                line.split(separator: " ", omittingEmptySubsequences: true).dropFirst().first.map(String.init)
+            })
+            ok = names.contains("zscale") && names.contains("tonemap")
         }
-        for s in (json["streams"] as? [[String: Any]]) ?? [] {
-            let type = s["codec_type"] as? String
-            let attached = ((s["disposition"] as? [String: Any])?["attached_pic"] as? Int) == 1
-            if type == "video" && attached { p.hasCoverArt = true; continue }
-            if type == "video", p.videoCodec == nil {
-                p.videoCodec = s["codec_name"] as? String
-                var w = s["width"] as? Int ?? 0, h = s["height"] as? Int ?? 0
-                var rotation = 0
-                for side in (s["side_data_list"] as? [[String: Any]]) ?? [] {
-                    if let r = side["rotation"] as? Int { rotation = r } else if let r = side["rotation"] as? Double { rotation = Int(r) }
-                }
-                if rotation == 0, let r = (s["tags"] as? [String: Any])?["rotate"] as? String { rotation = Int(r) ?? 0 }
-                if abs(rotation) % 180 == 90 { swap(&w, &h) }
-                p.width = w; p.height = h; p.rotation = ((rotation % 360) + 360) % 360
-                let avg = s["avg_frame_rate"] as? String
-                p.frameRate = MediaFormatting.fps(avg) > 0 ? avg : s["r_frame_rate"] as? String
-                p.pixelFormat = s["pix_fmt"] as? String
-                p.videoDuration = double(s["duration"])
-            } else if type == "audio", p.audioCodec == nil {
-                p.audioCodec = s["codec_name"] as? String
-                p.sampleRate = Int(s["sample_rate"] as? String ?? "") ?? 0
-                p.channels = s["channels"] as? Int ?? 0
-                p.audioDuration = double(s["duration"])
-            }
-        }
-        if p.duration == 0 { p.duration = max(p.videoDuration, p.audioDuration) }
-        for c in (json["chapters"] as? [[String: Any]]) ?? [] {
-            let title = ((c["tags"] as? [String: Any])?["title"] as? String)
-            p.chapters.append(MediaChapter(start: double(c["start_time"]), end: double(c["end_time"]), title: title))
-        }
-        return p
+        colorSupport.withLock { $0 = ok }
+        return ok
     }
+
+    private static let colorSupport = OSAllocatedUnfairLock<Bool?>(initialState: nil)
 
     // MARK: - Chapters
 
@@ -119,8 +97,9 @@ enum MediaAssembly {
     // MARK: - Joining videos
 
     /// Joins `inputs` end to end into `out` (whose extension sets the container). `.copy`: the concat demuxer copies
-    /// the streams. `.reencode`: every clip is fitted to the first clip's canvas (`scale` + `pad`, square pixels, its
-    /// frame rate, 4:2:0), its sound brought to 48 kHz stereo (silence for a clip without sound), then encoded again.
+    /// the streams. `.reencode`: every clip is fitted to the first clip's canvas as it shows (`scale` + `pad`, square
+    /// pixels, its frame rate, 4:2:0, BT.709 SDR colours), its sound brought to 48 kHz stereo (silence for a clip
+    /// without sound), then encoded again.
     static func concatVideos(_ inputs: [URL], infos: [MediaInfo], path: ConcatPath, to out: URL,
                              progress: @escaping @Sendable (Double) -> Void) async throws {
         try requireFFmpeg()
@@ -139,16 +118,22 @@ enum MediaAssembly {
         }
 
         guard let first = infos.first else { throw ToolError("Aucune vidéo à assembler.") }
-        let w = SlideshowGeometry.even(Double(max(16, first.width))), h = SlideshowGeometry.even(Double(max(16, first.height)))
+        // The canvas is the first clip as it shows (an HDV clip of 1440 × 1080 makes a 1920 × 1080 film).
+        let w = SlideshowGeometry.even(Double(max(16, first.displayWidth))), h = SlideshowGeometry.even(Double(max(16, first.displayHeight)))
         let rate = (1...120).contains(first.fps) ? (first.frameRate ?? "30") : "30"
         let withSound = infos.contains(where: \.hasAudio)
+        let colors = infos.contains(where: \.needsSDRConversion) ? await canConvertColors() : false
         var args: [String] = []
         for url in inputs { args += ["-hwaccel", "videotoolbox", "-i", url.path] }
         var graph: [String] = []
         var pads = ""
+        let fixes = infos.map { VideoFix($0, canConvertColors: colors) }
         for (i, info) in infos.enumerated() {
             let d = SlideshowGeometry.seconds(info.pictureDuration)
-            graph.append("[\(i):v]setpts=PTS-STARTPTS,scale=\(w):\(h):force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
+            let fix = fixes[i]
+            graph.append("[\(i):v]setpts=PTS-STARTPTS," + (fix.head.map { $0 + "," } ?? "")
+                         + "scale=\(w):\(h):force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos\(fix.scaleColors ?? ""),"
+                         + (fix.toSDR.map { $0 + "," } ?? "")
                          + "pad=\(w):\(h):(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=\(rate),format=yuv420p,"
                          + "tpad=stop_mode=clone:stop_duration=1,trim=duration=\(d),setpts=PTS-STARTPTS[v\(i)]")
             pads += "[v\(i)]"
@@ -159,7 +144,11 @@ enum MediaAssembly {
                 pads += "[a\(i)]"
             }
         }
-        graph.append("\(pads)concat=n=\(inputs.count):v=1:a=\(withSound ? 1 : 0)[v]" + (withSound ? "[a]" : ""))
+        // Every clip was brought to BT.709 (SDR by its scaling, HDR by zscale): say so for the whole film, ffmpeg takes
+        // the tags from the frames. Not when HDR clips were left as they are (no zscale).
+        let bt709 = !fixes.contains(where: \.unconverted)
+        graph.append("\(pads)concat=n=\(inputs.count):v=1:a=\(withSound ? 1 : 0)[\(bt709 ? "vc" : "v")]" + (withSound ? "[a]" : ""))
+        if bt709 { graph.append("[vc]setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v]") }
         args += ["-filter_complex", graph.joined(separator: ";"), "-map", "[v]"]
         if withSound { args += ["-map", "[a]"] }
         let webm = ext == "webm"
@@ -215,7 +204,8 @@ enum MediaAssembly {
             args += ["-filter_complex", graph, "-map", "[a]"]
         }
         if cover { args += ["-map", "\(metaIndex + 1):v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"] }
-        args += path.isCopy ? ["-c:a", "copy"] : AudioEncoding.codecArgs(ext: ext)
+        // Encoded again: lossless files stay lossless where the format allows it (ALAC, FLAC, PCM at their depth).
+        args += path.isCopy ? ["-c:a", "copy"] : AudioReencoding.codecArgs(ext: ext, inputs: infos) ?? AudioEncoding.codecArgs(ext: ext)
         args += ["-map_metadata", "\(metaIndex)", "-map_chapters", storesChapters ? "\(metaIndex)" : "-1"]
         args += AudioEncoding.muxerArgs(ext: ext) + [out.path]
         try await ffmpeg(args, duration: total, progress: progress)
@@ -239,13 +229,15 @@ enum MediaAssembly {
                                title: String, book: String, to out: URL) async throws {
         try requireFFmpeg()
         let ext = out.pathExtension.lowercased()
-        let copy = info.audioCodec.map { ConcatPlanner.containerTakes(audio: $0, ext: ext) } ?? false
+        // Never copied into FLAC: its header would keep the whole book's length (encoded again, without loss).
+        let copy = ext != "flac" && (info.audioCodec.map { ConcatPlanner.containerTakes(audio: $0, ext: ext) } ?? false)
         var args = ["-ss", SlideshowGeometry.seconds(chapter.start), "-i", input.path,
                     "-t", SlideshowGeometry.seconds(chapter.duration), "-map", "0:a:0"]
         if info.hasCoverArt, AudioOutputFormat.storesCover(ext) {
             args += ["-map", "0:v:0?", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
         }
-        args += copy ? ["-c:a", "copy"] : AudioEncoding.codecArgs(ext: ext)
+        let lossless = ext == "flac" ? AudioReencoding.codecArgs(ext: ext, inputs: [info]) : nil
+        args += copy ? ["-c:a", "copy"] : lossless ?? AudioEncoding.codecArgs(ext: ext)
         args += ["-map_metadata", "0", "-map_chapters", "-1", "-metadata", "title=\(title)", "-metadata", "track=\(number)/\(count)"]
         if (info.tags["album"] ?? "").isEmpty { args += ["-metadata", "album=\(info.tags["title"].flatMap { $0.isEmpty ? nil : $0 } ?? book)"] }
         args += AudioEncoding.muxerArgs(ext: ext) + [out.path]
@@ -263,6 +255,8 @@ enum MediaAssembly {
         var start: Double = 0
         var duration: Double = 0
         var hasAudio = false
+        /// Videos: square pixels and SDR colours before placing.
+        var fix = VideoFix()
     }
 
     struct SlideshowSettings: Sendable {
@@ -375,7 +369,7 @@ enum MediaAssembly {
                     }
                 }
                 graph.append(SlideshowGeometry.clipVideoFilter(input: clipInput, placement: layout.picture, canvas: canvas, background: bg,
-                                                               overlayInput: mask, duration: item.duration, label: "v\(segment)"))
+                                                               overlayInput: mask, duration: item.duration, label: "v\(segment)", fix: item.fix))
                 if soundtrack {
                     graph.append(s.keepSound && item.hasAudio
                                  ? SlideshowGeometry.clipAudioFilter(input: clipInput, duration: item.duration, label: "a\(segment)")
@@ -566,15 +560,22 @@ enum StillRenderer {
         let visible = flip(SlideshowRect(x: p.x, y: p.y, w: p.visibleW, h: p.visibleH), canvas)
         let full = CGRect(origin: .zero, size: canvas)
         let mockup = layout.mockup ? look.mockup : nil
+        // The background first: the transparent parts of a picture (logo, window capture, cut-out subject) show it.
+        // On a device, they show its black screen. The JPEG written at the end would make them white otherwise.
+        ctx.setFillColor(color(look.background))
+        ctx.fill(full)
         if let mockup {
-            // Background, black screen, the picture inside the screen's shape, then the mockup on top.
-            ctx.setFillColor(color(look.background))
-            ctx.fill(full)
+            // Black screen, the picture inside the screen's shape, then the mockup on top.
             ctx.saveGState()
             ctx.clip(to: full, mask: mockup.clip)
             ctx.setFillColor(CGColor(gray: 0, alpha: 1))
             ctx.fill(full)
         } else {
+            if layout.body != nil {
+                ctx.addPath(rounded(flip(layout.screen, canvas), layout.screenRadius))
+                ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+                ctx.fillPath()
+            }
             ctx.saveGState()
         }
         ctx.clip(to: visible)

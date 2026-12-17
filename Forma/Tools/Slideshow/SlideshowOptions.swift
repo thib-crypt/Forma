@@ -27,7 +27,11 @@ struct SlideshowOptions: Codable, Equatable, Sendable {
     /// The mockup's screen set by hand, in its pixels; nil = found automatically. Cleared when another mockup is chosen.
     var mockupScreen: MockupScreen?
     /// Part of each video to show, by path. Set by the window's trim sheet or the CLI's --trim; never saved.
+    /// A key made by `trimKey(position:path:)` sets one place of the list only (the CLI takes a video twice).
     var trims: [String: MediaTrim] = [:]
+
+    /// `3:/chemin/clip.mov`: the trim of the video at this place in the inputs (0 for the first input).
+    static func trimKey(position: Int, path: String) -> String { "\(position):\(path)" }
 
     static let secondsRange = 0.1...600.0
 

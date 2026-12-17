@@ -47,6 +47,7 @@ struct SlideshowRunner: ToolRunner {
         if images > 0 { parts.append("\(images) image\(images > 1 ? "s" : "")") }
         if clips > 0 { parts.append("\(clips) vidéo\(clips > 1 ? "s" : "")") }
         parts += ["\(Int(canvas.width)) × \(Int(canvas.height))", MediaFormatting.duration(total)]
+        if items.contains(where: \.fix.unconverted) { parts.append(VideoFix.unconvertedNote) }
         ctx.record(inputs: inputs, outputs: [out], formatName: "MP4", note: parts.joined(separator: " · "), started: started)
         ctx.progress(1)
         return [out]
@@ -65,28 +66,31 @@ struct SlideshowRunner: ToolRunner {
         return try MockupLibrary.load(url, manualScreen: options.mockupScreen)
     }
 
-    /// What the engine needs of each input: images upright, videos rotated, with their part to show.
+    /// What the engine needs of each input: images upright, videos rotated and with square pixels, with their part to
+    /// show (the trim of that position first: a video given twice has two trims) and what their colours need.
     static func items(_ inputs: [URL], trims: [String: MediaTrim]) async throws -> [MediaAssembly.SlideshowItem] {
         let isVideo = inputs.map { FileDetection.classify($0) == .video }
         let videos = inputs.enumerated().filter { isVideo[$0.offset] }.map(\.element)
         let infos = await MediaAssembly.probeAll(videos)
         var probed: [URL: MediaInfo] = [:]
         for (u, i) in zip(videos, infos) { if let i { probed[u] = i } }
+        let colors = probed.values.contains(where: \.needsSDRConversion) ? await MediaAssembly.canConvertColors() : false
         return try inputs.enumerated().map { n, url in
             if isVideo[n] {
                 guard let info = probed[url], info.hasVideo, info.width > 0, info.height > 0 else {
                     throw ToolError("« \(url.lastPathComponent) » n'a pas pu être lue comme une vidéo.")
                 }
                 var start = 0.0, length = info.pictureDuration
-                if let trim = trims[url.path] {
+                if let trim = trims[SlideshowOptions.trimKey(position: n, path: url.path)] ?? trims[url.path] {
                     guard let t = trim.clamped(to: info.pictureDuration) else {
                         throw ToolError("La découpe de « \(url.lastPathComponent) » sort de la vidéo (\(MediaFormatting.shortSeconds(info.pictureDuration))).")
                     }
                     start = t.start
                     length = t.duration
                 }
-                return MediaAssembly.SlideshowItem(url: url, isVideo: true, size: CGSize(width: info.width, height: info.height),
-                                                   start: start, duration: length, hasAudio: info.hasAudio)
+                return MediaAssembly.SlideshowItem(url: url, isVideo: true, size: CGSize(width: info.displayWidth, height: info.displayHeight),
+                                                   start: start, duration: length, hasAudio: info.hasAudio,
+                                                   fix: VideoFix(info, canConvertColors: colors))
             }
             guard let size = MediaAssembly.imageSize(url) else {
                 throw ToolError("« \(url.lastPathComponent) » n'a pas pu être lue comme une image.")

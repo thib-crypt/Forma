@@ -59,12 +59,209 @@ struct ConcatPlannerTests {
     }
 }
 
+@Suite("Audio et vidéo · critères de la copie sans perte")
+struct ConcatCriteriaTests {
+    func reason(_ p: ConcatPath) -> String? { if case .reencode(let r) = p { r } else { nil } }
+
+    /// A clip as one camera writes them: all the details a copy depends on.
+    func camera(_ codec: String = "hevc", setup: String = "SHA256:aa", timeBase: String = "1/600", profile: String = "Main",
+                hdr: Bool = false, sar: String? = nil) -> MediaInfo {
+        var m = video(codec)
+        m.videoSetup = setup; m.videoTimeBase = timeBase; m.videoProfile = profile; m.pixelAspect = sar
+        m.colorPrimaries = hdr ? "bt2020" : "bt709"; m.colorTransfer = hdr ? "arib-std-b67" : "bt709"
+        m.colorSpace = hdr ? "bt2020nc" : "bt709"; m.colorRange = "tv"
+        if hdr { m.pixelFormat = "yuv420p10le" }
+        m.audioProfile = "LC"; m.sampleFormat = "fltp"; m.audioTimeBase = "1/48000"; m.audioSetup = "SHA256:11"
+        return m
+    }
+
+    @Test func clipsOfTheSameCameraAreStillCopied() {
+        #expect(ConcatPlanner.video([camera(), camera(), camera()], outputExt: "mov") == .copy)
+        // HDR clips of the same iPhone too: nothing to convert when nothing is encoded.
+        #expect(ConcatPlanner.video([camera(hdr: true), camera(hdr: true)], outputExt: "mov") == .copy)
+        #expect(ConcatPlanner.video([camera(sar: "4:3"), camera(sar: "4:3")], outputExt: "mp4") == .copy)
+    }
+
+    @Test func aDifferentTimeBaseIsEncodedAgain() {
+        // An iPhone clip (600) and the same kind of clip passed through ffmpeg (15360).
+        let r = reason(ConcatPlanner.video([camera(timeBase: "1/600"), camera(timeBase: "1/15360")], outputExt: "mp4"))
+        #expect(r == "bases de temps différentes (1/600 et 1/15360)")
+    }
+
+    @Test func anotherEncoderIsEncodedAgain() {
+        // Two HEVC of 1280 × 720 at 30 im/s from two encoders: the container would keep only the first's VPS/SPS/PPS.
+        let r = reason(ConcatPlanner.video([camera(setup: "SHA256:aa"), camera(setup: "SHA256:bb")], outputExt: "mp4"))
+        #expect(r?.contains("réglages d'encodage différents") == true)
+        #expect(reason(ConcatPlanner.video([camera(profile: "Main"), camera(profile: "Main 10")], outputExt: "mp4"))?.contains("profils différents") == true)
+    }
+
+    @Test func pixelShapeAndColoursMatter() {
+        #expect(reason(ConcatPlanner.video([camera(sar: "4:3"), camera()], outputExt: "mp4")) == "pixels de formes différentes (pixels 4:3 et carrés)")
+        #expect(reason(ConcatPlanner.video([camera(), camera(hdr: true)], outputExt: "mov")) == "vidéos SDR et HDR mélangées")
+        var bt601 = camera(); bt601.colorSpace = "smpte170m"; bt601.colorPrimaries = "smpte170m"
+        #expect(reason(ConcatPlanner.video([camera(), bt601], outputExt: "mov"))?.hasPrefix("couleurs différentes (BT.709") == true)
+        var untaggedRange = camera(); untaggedRange.colorRange = nil
+        #expect(reason(ConcatPlanner.video([camera(), untaggedRange], outputExt: "mov")) == "étiquettes de couleur différentes")
+    }
+
+    @Test func theSoundOfClipsFollowsTheSameRules() {
+        var he = camera(); he.audioProfile = "HE-AAC"
+        #expect(reason(ConcatPlanner.video([camera(), he], outputExt: "mp4"))?.contains("profils audio différents (LC et HE-AAC)") == true)
+        var other = camera(); other.audioSetup = "SHA256:22"
+        #expect(reason(ConcatPlanner.video([camera(), other], outputExt: "mp4"))?.contains("son différents") == true)
+    }
+
+    func audio(_ codec: String, bits: Int = 0, format: String? = nil, profile: String? = nil, setup: String? = nil,
+               timeBase: String? = nil) -> MediaInfo {
+        var m = sound(codec, rate: 44100)
+        m.bitsPerSample = bits; m.sampleFormat = format; m.audioProfile = profile; m.audioSetup = setup; m.audioTimeBase = timeBase
+        return m
+    }
+
+    @Test func flacIsNeverCopied() {
+        // Even two files cut from the same album: the header would keep the first one's length and signature.
+        let flac = audio("flac", bits: 16, format: "s16", setup: "SHA256:aa", timeBase: "1/44100")
+        #expect(reason(ConcatPlanner.audio([flac, flac], outputExt: "flac")) == ConcatPlanner.flacReason)
+        #expect(!ConcatPlanner.audio([flac, flac], outputExt: "mka").isCopy)
+    }
+
+    @Test func depthProfileAndSetupOfTheSound() {
+        let alac16 = audio("alac", bits: 16, format: "s16p", setup: "SHA256:16")
+        let alac24 = audio("alac", bits: 24, format: "s32p", setup: "SHA256:24")
+        #expect(reason(ConcatPlanner.audio([alac16, alac24], outputExt: "m4a")) == "profondeurs différentes (16 et 24 bits)")
+        let lc = audio("aac", format: "fltp", profile: "LC", setup: "SHA256:lc"), he = audio("aac", format: "fltp", profile: "HE-AAC", setup: "SHA256:he")
+        #expect(reason(ConcatPlanner.audio([lc, he], outputExt: "m4a")) == "profils audio différents (LC et HE-AAC)")
+        #expect(reason(ConcatPlanner.audio([he, lc], outputExt: "m4b")) == "profils audio différents (HE-AAC et LC)")
+        let vorbis = audio("vorbis", format: "fltp", setup: "SHA256:v")
+        #expect(reason(ConcatPlanner.audio([vorbis, vorbis], outputExt: "ogg"))?.contains("Vorbis") == true)
+        // The same encoder twice: copied. Another encoder: encoded again.
+        #expect(ConcatPlanner.audio([lc, lc, lc], outputExt: "m4b") == .copy)
+        let other = audio("aac", format: "fltp", profile: "LC", setup: "SHA256:xx")
+        #expect(reason(ConcatPlanner.audio([lc, other], outputExt: "m4a"))?.contains("réglages d'encodage du son") == true)
+        // MP3 has no setup to compare: still copied.
+        #expect(ConcatPlanner.audio([audio("mp3", format: "fltp"), audio("mp3", format: "fltp")], outputExt: "mp3") == .copy)
+    }
+
+    @Test func losslessFilesStayLossless() {
+        let alac16 = audio("alac", bits: 16, format: "s16p"), alac24 = audio("alac", bits: 24, format: "s32p")
+        #expect(AudioReencoding.codecArgs(ext: "m4a", inputs: [alac16, alac16]) == ["-c:a", "alac", "-sample_fmt", "s16p"])
+        #expect(AudioReencoding.codecArgs(ext: "m4b", inputs: [alac16, alac24]) == ["-c:a", "alac", "-sample_fmt", "s32p"])
+        #expect(AudioReencoding.keepsEverything(ext: "m4a", inputs: [alac16, alac24]))
+        // One lossy file: the format's usual AAC.
+        #expect(AudioReencoding.codecArgs(ext: "m4a", inputs: [alac16, audio("mp3")]) == nil)
+        #expect(!AudioReencoding.keepsEverything(ext: "m4a", inputs: [alac16, audio("mp3")]))
+        // FLAC keeps 16 bits for 16-bit files (ffmpeg would write 24 otherwise).
+        let flac16 = audio("flac", bits: 16, format: "s16")
+        #expect(AudioReencoding.codecArgs(ext: "flac", inputs: [flac16, flac16]) == ["-c:a", "flac", "-sample_fmt", "s16"])
+        #expect(AudioReencoding.codecArgs(ext: "flac", inputs: [flac16, audio("flac", bits: 24, format: "s32")]) == ["-c:a", "flac", "-sample_fmt", "s32"])
+        #expect(AudioReencoding.codecArgs(ext: "wav", inputs: [audio("pcm_s24le"), flac16]) == ["-c:a", "pcm_s24le"])
+        #expect(AudioReencoding.codecArgs(ext: "wav", inputs: [audio("mp3"), audio("aac")]) == ["-c:a", "pcm_s16le"])
+        #expect(AudioReencoding.codecArgs(ext: "mp3", inputs: [flac16]) == nil)
+    }
+}
+
+@Suite("Audio et vidéo · lecture de ffprobe, pixels et couleurs")
+struct MediaProbeTests {
+    /// What ffprobe prints (JSON) for an HDV clip, an iPhone HDR clip and a 24-bit ALAC file.
+    static let json = """
+    {"streams": [
+      {"codec_type": "video", "codec_name": "h264", "profile": "High", "width": 1440, "height": 1080, "sample_aspect_ratio": "4:3",
+       "pix_fmt": "yuv420p", "avg_frame_rate": "25/1", "time_base": "1/12800", "color_range": "unknown", "color_space": "unknown",
+       "color_transfer": "unknown", "color_primaries": "unknown", "extradata_hash": "SHA256:ba0c", "duration": "2.000000"},
+      {"codec_type": "audio", "codec_name": "alac", "profile": "unknown", "sample_rate": "44100", "channels": 2, "sample_fmt": "s32p",
+       "bits_per_raw_sample": "24", "bits_per_sample": 0, "time_base": "1/44100", "extradata_hash": "SHA256:c086", "duration": "2.0"}
+    ], "format": {"duration": "2.000000", "format_name": "mov,mp4,m4a,3gp,3g2,mj2"}}
+    """
+
+    func parse(_ text: String) throws -> MediaInfo {
+        MediaInfo(ffprobe: try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]))
+    }
+
+    @Test func readsWhatACopyDependsOn() throws {
+        let m = try parse(Self.json)
+        #expect(m.width == 1440 && m.height == 1080 && m.pixelAspect == "4:3")
+        #expect(m.displayWidth == 1920 && m.displayHeight == 1080)
+        #expect(m.videoTimeBase == "1/12800" && m.videoProfile == "High" && m.videoSetup == "SHA256:ba0c")
+        #expect(m.colorTransfer == nil && m.colorPrimaries == nil && !m.isHDR && !m.needsSDRConversion)
+        #expect(m.audioCodec == "alac" && m.audioBits == 24 && m.sampleFormat == "s32p" && m.audioProfile == nil)
+        #expect(m.audioSetup == "SHA256:c086" && m.audioTimeBase == "1/44100")
+    }
+
+    @Test func squarePixelsAndRotation() throws {
+        let square = try parse(Self.json.replacingOccurrences(of: "\"4:3\"", with: "\"1:1\""))
+        #expect(square.pixelAspect == nil && square.hasSquarePixels && square.displayWidth == 1440)
+        let unknown = try parse(Self.json.replacingOccurrences(of: "\"4:3\"", with: "\"0:1\""))
+        #expect(unknown.pixelAspect == nil)
+        // A DV clip turned a quarter: the stretch applies to its height once upright.
+        var dv = MediaInfo(); dv.width = 576; dv.height = 720; dv.rotation = 90; dv.pixelAspect = "64:45"
+        #expect(dv.displayWidth == 576 && dv.displayHeight == 1024)
+        #expect(MediaInfo().audioBits == 0)
+        var pcm = MediaInfo(); pcm.audioCodec = "pcm_s24le"
+        #expect(pcm.audioBits == 24)
+    }
+
+    @Test func hdrIsRecognised() {
+        var hlg = MediaInfo(); hlg.colorTransfer = "arib-std-b67"; hlg.colorPrimaries = "bt2020"; hlg.colorSpace = "bt2020nc"
+        #expect(hlg.isHDR && hlg.needsSDRConversion)
+        var pq = MediaInfo(); pq.colorTransfer = "smpte2084"
+        #expect(pq.isHDR)
+        var wide = MediaInfo(); wide.colorPrimaries = "bt2020"; wide.colorTransfer = "bt2020-10"
+        #expect(!wide.isHDR && wide.needsSDRConversion)
+        var sdr = MediaInfo(); sdr.colorPrimaries = "bt709"; sdr.colorTransfer = "bt709"
+        #expect(!sdr.needsSDRConversion)
+    }
+
+    @Test func fixesOfAClip() {
+        var hlg = MediaInfo(); hlg.colorTransfer = "arib-std-b67"; hlg.colorPrimaries = "bt2020"; hlg.colorSpace = "bt2020nc"; hlg.colorRange = "tv"
+        let fix = VideoFix(hlg, canConvertColors: true)
+        #expect(!fix.squarePixels && fix.head == nil && !fix.unconverted)
+        #expect(fix.toSDR == "zscale=tin=arib-std-b67:pin=bt2020:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
+                + "tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p")
+        // Without zscale: encoded as it is, and said so.
+        let without = VideoFix(hlg, canConvertColors: false)
+        #expect(without.toSDR == nil && without.unconverted)
+        // SDR BT.2020: primaries converted, no tone mapping.
+        var wide = MediaInfo(); wide.colorPrimaries = "bt2020"
+        #expect(VideoFix(wide, canConvertColors: true).toSDR?.contains("tonemap") == false)
+        #expect(VideoFix(wide, canConvertColors: true).toSDR?.hasPrefix("zscale=tin=bt2020-10:pin=bt2020:min=bt2020nc") == true)
+        var hdv = MediaInfo(); hdv.pixelAspect = "4:3"
+        #expect(VideoFix(hdv, canConvertColors: true).head == "scale=trunc(iw*sar/2)*2:ih,setsar=1")
+        // SDR: converted to BT.709 by the clip's own scaling, from its tags or from what players assume.
+        var sd = MediaInfo(); sd.width = 720; sd.height = 576
+        #expect(VideoFix(sd, canConvertColors: true).scaleColors == ":in_color_matrix=bt601:out_color_matrix=bt709:in_range=tv:out_range=tv")
+        var hd = MediaInfo(); hd.width = 1280; hd.height = 720
+        #expect(VideoFix(hd, canConvertColors: true).scaleColors == ":in_color_matrix=bt709:out_color_matrix=bt709:in_range=tv:out_range=tv")
+        var tagged = hd; tagged.colorSpace = "bt470bg"; tagged.pixelFormat = "yuvj420p"
+        #expect(VideoFix(tagged, canConvertColors: true).scaleColors == ":in_color_matrix=bt470:out_color_matrix=bt709:in_range=pc:out_range=tv")
+        #expect(VideoFix(hlg, canConvertColors: true).scaleColors == nil)
+    }
+
+    @Test func theClipChainSquaresFirstAndConvertsAtItsFinalSize() {
+        var m = MediaInfo(); m.pixelAspect = "4:3"; m.colorTransfer = "arib-std-b67"; m.colorPrimaries = "bt2020"
+        let p = SlideshowPlacement(scaleW: 1920, scaleH: 1080, visibleW: 1920, visibleH: 1080, x: 0, y: 0)
+        let chain = SlideshowGeometry.clipVideoFilter(input: 1, placement: p, canvas: CGSize(width: 1920, height: 1080), background: "0x000000",
+                                                      overlayInput: nil, duration: 2, label: "v0", fix: VideoFix(m, canConvertColors: true))
+        #expect(chain.hasPrefix("[1:v]setpts=PTS-STARTPTS,scale=trunc(iw*sar/2)*2:ih,setsar=1,scale=1920:1080:flags=lanczos,setsar=1,fps=30,zscale=tin=arib-std-b67"))
+        #expect(chain.contains("format=yuv420p,pad=1920:1080:0:0:color=0x000000"))
+    }
+}
+
 @Suite("Audio et vidéo · chapitres ffmetadata")
 struct FFMetadataTests {
     @Test func specialCharactersAreEscaped() {
         #expect(FFMetadata.escape("a=b; c#d\\e") == "a\\=b\\; c\\#d\\\\e")
         #expect(FFMetadata.escape("ligne 1\nligne 2") == "ligne 1 ligne 2")
         #expect(FFMetadata.escape("Épilogue : la suite") == "Épilogue : la suite")
+        // A backslash at the end would make ffmpeg join the next line (the next chapter) to this one.
+        #expect(FFMetadata.escape("Partie A\\") == "Partie A")
+        #expect(FFMetadata.escape("a\\b\\\\") == "a\\\\b")
+    }
+
+    @Test func aTitleEndingWithABackslashKeepsTheNextChapter() {
+        let doc = FFMetadata.document(tags: [("artist", "Moi\\")], chapters: FFMetadata.chapters(durations: [2, 2, 2], titles: ["Partie A\\", "Partie B", "Partie C"]))
+        #expect(doc.components(separatedBy: "[CHAPTER]").count == 4)
+        #expect(!doc.contains("\\\n"))
+        #expect(doc.contains("title=Partie A\nTIMEBASE") == false && doc.contains("title=Partie A\n[CHAPTER]"))
     }
 
     @Test func documentListsTagsThenChaptersInMilliseconds() {

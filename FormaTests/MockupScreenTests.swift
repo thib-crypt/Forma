@@ -249,6 +249,51 @@ struct MockupScreenTests {
         #expect(alone.body == nil && !alone.mockup)
     }
 
+    @Test func aMockupLongerThan8192PixelsKeepsItsScreenInFilePixels() throws {
+        // 1000 × 10000: read at 820 × 8192. The screen set by hand (and the one found) are in pixels of the file, like
+        // the window's sheet and --mockup-screen.
+        let url = try phone("grande", w: 1000, h: 10000, body: TopLeft(x: 50, y: 100, w: 900, h: 9800), bodyRadius: 120,
+                            screen: TopLeft(x: 100, y: 1000, w: 800, h: 8000), screenRadius: 0, camera: false)
+        let manual = MockupScreen(x: 100, y: 1000, width: 800, height: 8000)
+        let m = try DeviceMockup.load(url, manualScreen: manual)
+        #expect(m.width == 1000 && m.height == 10000)
+        #expect(m.image.height == 8192)
+        #expect(m.screen == manual)
+        // Cleared where the screen is, kept on the body (pixels of the picture read).
+        let k = Double(m.image.height) / 10000
+        #expect(alpha(m.image, Int(500 * k), Int(5000 * k)) == 0)
+        #expect(alpha(m.image, Int(75 * k), Int(5000 * k)) == 255)
+        #expect(alpha(m.image, Int(500 * k), Int(600 * k)) == 255)
+
+        let found = try DeviceMockup.load(url)
+        #expect(found.width == 1000 && found.height == 10000)
+        #expect(abs(found.screen.x - 100) <= 3 && abs(found.screen.y - 1000) <= 3)
+        #expect(abs(found.screen.width - 800) <= 4 && abs(found.screen.height - 8000) <= 4)
+
+        // On the frame, the screen's shape lies where the layout puts the pictures.
+        let canvas = CGSize(width: 1080, height: 1920)
+        for mockup in [m, found] {
+            let l = SlideshowGeometry.layout(media: CGSize(width: 1080, height: 1920), canvas: canvas, fit: .fill, marginPercent: 0,
+                                             cornerPercent: 0, device: .mockup, mockup: mockup.geometry)
+            let body = try #require(l.body)
+            let placed = try #require(mockup.placed(canvas: canvas, body: body))
+            let s = l.screen
+            #expect(gray(placed.clip, s.x + 6, s.y + 6) > 200)
+            #expect(gray(placed.clip, s.x + s.w - 6, s.y + s.h - 6) > 200)
+            #expect(gray(placed.clip, s.x - 6, s.y + s.h / 2) < 50)
+            #expect(gray(placed.clip, s.x + s.w / 2, s.y - 6) < 50)
+            #expect(gray(placed.clip, s.x + s.w / 2, s.y + s.h + 6) < 50)
+        }
+    }
+
+    /// Value of one pixel of a DeviceGray image (top-left origin).
+    private func gray(_ image: CGImage, _ x: Int, _ y: Int) -> UInt8 {
+        let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
+                            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+        ctx.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
+        return ctx.data!.assumingMemoryBound(to: UInt8.self)[0]
+    }
+
     private static func detection(_ url: URL) -> MockupScreenDetection? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(src, 0, nil),
               let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,

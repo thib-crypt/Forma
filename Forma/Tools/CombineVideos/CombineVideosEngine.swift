@@ -25,8 +25,11 @@ struct CombineVideosRunner: ToolRunner {
         try ctx.checkCancelled()
         let out = try ctx.commit(temp, to: destination)
         let length = MediaFormatting.duration(infos.reduce(0) { $0 + $1.pictureDuration })
-        ctx.record(inputs: inputs, outputs: [out], formatName: destination.pathExtension.uppercased(),
-                   note: "\(inputs.count) vidéos · \(length) · \(path.isCopy ? "copie sans perte" : "ré-encodé")", started: started)
+        var note = "\(inputs.count) vidéos · \(length) · \(path.isCopy ? "copie sans perte" : "ré-encodé")"
+        if !path.isCopy, infos.contains(where: \.needsSDRConversion) {
+            note += await MediaAssembly.canConvertColors() ? " · HDR converti en SDR" : " · \(VideoFix.unconvertedNote)"
+        }
+        ctx.record(inputs: inputs, outputs: [out], formatName: destination.pathExtension.uppercased(), note: note, started: started)
         ctx.progress(1)
         return [out]
     }

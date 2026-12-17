@@ -184,12 +184,15 @@ extension CLI {
             if trims.count != 1, trims.count != videos.count {
                 return usageError("Donnez --trim une fois (pour toutes les vidéos) ou une fois par vidéo, dans l'ordre (\(videos.count) vidéo\(videos.count > 1 ? "s" : "")).")
             }
-            var byPath: [String: [String: Double]] = [:]
-            for (n, v) in videos.enumerated() {
+            // By place in the list, not by path: the same video given twice keeps both of its trims.
+            var byPlace: [String: [String: Double]] = [:]
+            var n = 0
+            for (position, file) in files.enumerated() where FileDetection.classify(file) == .video {
                 let t = trims.count == 1 ? trims[0] : trims[n]
-                byPath[v.path] = ["start": t.start, "end": t.end]
+                byPlace[SlideshowOptions.trimKey(position: position, path: file.path)] = ["start": t.start, "end": t.end]
+                n += 1
             }
-            options["trims"] = byPath
+            options["trims"] = byPlace
         }
 
         HistoryStore.shared.enabled = PreferencesStore.loadSnapshot().historyEnabled
