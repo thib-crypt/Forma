@@ -9,7 +9,8 @@ import Speech
 //   (AssetInventory). No language detection there: « Automatique » transcribes a short trial in the system's language
 //   and in English, checks the text with NLLanguageRecognizer, and switches if needed.
 // - « Haute qualité »: whisper.cpp (WhisperEngine.swift), the model downloaded once (TranscriptionModels.swift).
-// Compiles on its own with swiftc (with Forma/Shared) for measurements.
+// Files AVFoundation does not open (MKV, WebM, AVI…) are read through ffmpeg first (`ReadableSound`).
+// Compiles on its own with swiftc (with Forma/Shared and Core/Tools.swift) for measurements.
 
 enum TranscriptionError: LocalizedError, Equatable {
     case noAudio(String)
@@ -33,6 +34,17 @@ enum TranscriptionError: LocalizedError, Equatable {
         case .whisperMissing: "whisper-cli n'est pas installé. Dans le Terminal : brew install whisper-cpp"
         case .modelMissing: "Le modèle « Haute qualité » n'est pas sur ce Mac. Téléchargez-le depuis l'outil Transcrire."
         case .whisperFailed(let detail): "La transcription s'est arrêtée sur une erreur : \(detail)"
+        }
+    }
+}
+
+extension TranscriptionError {
+    /// The same error, about `name` when it was about `temporary` (the sound decoded from it by ffmpeg).
+    func about(_ name: String, insteadOf temporary: String) -> TranscriptionError {
+        switch self {
+        case .noAudio(let n) where n == temporary: .noAudio(name)
+        case .unreadable(let n, let detail) where n == temporary: .unreadable(name, detail)
+        default: self
         }
     }
 }
@@ -119,12 +131,27 @@ final class AudioPCMReader: @unchecked Sendable {
 
     func cancel() { lock.withLock { finish() } }
 
-    /// Duration of the audio track of `url` (nil when there is none).
-    static func audioDuration(_ url: URL) async -> Double? {
+    /// Length of the sound of `url`: read by AVFoundation, else by ffprobe (MKV, WebM…). Throws `noAudio` when the
+    /// file has no audio stream at all, `unreadable` when it cannot be read.
+    static func audioDuration(_ url: URL) async throws -> Double {
         let asset = AVURLAsset(url: url)
-        guard let tracks = try? await asset.loadTracks(withMediaType: .audio), !tracks.isEmpty else { return nil }
-        let d = (try? await asset.load(.duration).seconds) ?? 0
-        return d.isFinite ? d : 0
+        if let tracks = try? await asset.loadTracks(withMediaType: .audio), !tracks.isEmpty {
+            let d = (try? await asset.load(.duration).seconds) ?? 0
+            return d.isFinite ? d : 0
+        }
+        return try await FFSound.probe(url)
+    }
+
+    /// AVFoundation opens the file and can decode its first audio track.
+    static func avFoundationReads(_ url: URL) async -> Bool {
+        let asset = AVURLAsset(url: url)
+        guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
+              let reader = try? AVAssetReader(asset: asset) else { return false }
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
+        guard reader.canAdd(output) else { return false }
+        reader.add(output)
+        defer { reader.cancelReading() }
+        return reader.startReading()
     }
 
     /// Writes the audio of `url` as a 16 kHz mono 16-bit WAV (what whisper.cpp reads).
@@ -140,6 +167,85 @@ final class AudioPCMReader: @unchecked Sendable {
         }
         if shouldStop() { throw CancellationError() }
         return reader.duration
+    }
+}
+
+// MARK: - Sound AVFoundation does not open
+
+/// The sound of a file in a form AVFoundation reads. AVFoundation opens neither MKV nor WebM (nor AVI, MPEG-TS…):
+/// when ffprobe sees an audio stream in them, ffmpeg decodes it into a temporary 16 kHz mono WAV — what both
+/// transcribers use anyway —, padded with silence where its timestamps say so, so the times stay those of the file.
+struct ReadableSound: Sendable {
+    /// The file itself, or the temporary WAV.
+    let url: URL
+    /// The temporary folder of the WAV, removed by `discard()`.
+    let temporary: URL?
+
+    func discard() {
+        if let temporary { try? FileManager.default.removeItem(at: temporary) }
+    }
+
+    /// `progress`: 0…1 while ffmpeg decodes (only for the files AVFoundation does not open).
+    static func prepare(_ url: URL, progress: @escaping @Sendable (Double) -> Void = { _ in },
+                        shouldStop: @escaping @Sendable () -> Bool = { false }) async throws -> ReadableSound {
+        if await AudioPCMReader.avFoundationReads(url) { return ReadableSound(url: url, temporary: nil) }
+        let name = url.lastPathComponent
+        let duration = try await FFSound.probe(url)      // no audio stream, or not readable at all: says so
+        guard let ffmpeg = Tool.ffmpeg.path else {
+            throw TranscriptionError.unreadable(name, "macOS ne lit pas ce format ; installez FFmpeg (brew install ffmpeg)")
+        }
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("forma-sound-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let wav = folder.appendingPathComponent("sound.wav")
+        let args = ["-hide_banner", "-nostdin", "-y", "-v", "error", "-progress", "pipe:1", "-nostats", "-i", url.path,
+                    "-map", "0:a:0", "-vn", "-sn", "-dn", "-af", "aresample=async=1:first_pts=0",
+                    "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav", wav.path]
+        let result: ProcessRunner.Result
+        do {
+            result = try await ProcessRunner.run(ffmpeg, args, timeout: max(1800, duration)) { line in
+                if line.hasPrefix("out_time_us="), duration > 0, let us = Double(line.dropFirst(12)) {
+                    progress(min(1, us / 1_000_000 / duration))
+                }
+            }
+        } catch {
+            try? fm.removeItem(at: folder)
+            if shouldStop() || error is CancellationError { throw CancellationError() }
+            throw TranscriptionError.unreadable(name, error.localizedDescription)
+        }
+        if shouldStop() || Task.isCancelled {
+            try? fm.removeItem(at: folder)
+            throw CancellationError()
+        }
+        guard result.status == 0, wav.fileSize > 44 else {
+            try? fm.removeItem(at: folder)
+            let detail = result.stderr.split(whereSeparator: \.isNewline).last.map { String($0.prefix(200)) } ?? ""
+            throw TranscriptionError.unreadable(name, detail.isEmpty ? "FFmpeg n'a pas pu décoder le son" : detail)
+        }
+        progress(1)
+        return ReadableSound(url: wav, temporary: folder)
+    }
+}
+
+/// ffprobe's view of a file's sound.
+enum FFSound {
+    /// The length of the file's sound. Throws `noAudio` when it has no audio stream, `unreadable` when ffprobe cannot
+    /// read it (or is missing: then nothing tells a silent file from an unreadable one).
+    static func probe(_ url: URL) async throws -> Double {
+        let name = url.lastPathComponent
+        guard let ffprobe = Tool.ffprobe.path else {
+            throw TranscriptionError.unreadable(name, "macOS ne lit pas ce format ; installez FFmpeg (brew install ffmpeg)")
+        }
+        let r = try await ProcessRunner.run(ffprobe, ["-v", "error", "-select_streams", "a", "-show_entries",
+                                                      "stream=index,duration:format=duration", "-of", "json", url.path],
+                                            timeout: 60)
+        guard r.status == 0, let json = try? JSONSerialization.jsonObject(with: r.stdout) as? [String: Any] else {
+            throw TranscriptionError.unreadable(name, "fichier abîmé ou format inconnu")
+        }
+        guard let stream = (json["streams"] as? [[String: Any]])?.first else { throw TranscriptionError.noAudio(name) }
+        let format = json["format"] as? [String: Any]
+        let d = Double(stream["duration"] as? String ?? "") ?? Double(format?["duration"] as? String ?? "") ?? 0
+        return d.isFinite && d > 0 ? d : 0
     }
 }
 
@@ -294,7 +400,7 @@ enum AppleTranscriber {
     /// trial of its own.
     static func detectLocale(_ url: URL, onPhase: @escaping @Sendable (Phase) -> Void,
                              shouldStop: @escaping @Sendable () -> Bool) async throws -> Locale {
-        guard let duration = await AudioPCMReader.audioDuration(url) else { throw TranscriptionError.noAudio(url.lastPathComponent) }
+        let duration = try await AudioPCMReader.audioDuration(url)
         let supported = await supportedLanguages()
         let system = Locale.preferredLanguages.first.flatMap { Locale(identifier: $0).language.languageCode?.identifier } ?? "en"
         var candidates = [system, "en"].filter { supported.contains($0) }
