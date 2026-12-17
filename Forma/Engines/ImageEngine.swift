@@ -660,17 +660,22 @@ enum ImageEngine {
         let url = file.url
         switch job.format.id {
         case "PNG":
-            // pngquant always drops the metadata on macOS: it only runs when nothing is to be kept. (Before 2.0 the same
-            // happened by accident: with metadata kept, a repeated --force made it fail.)
-            if job.settings.lossyPNG, job.settings.quality() < 95, job.settings.stripsEverything, Tool.pngquant.isAvailable {
-                let q = job.settings.quality()
+            // pngquant always drops the metadata on macOS: it only runs with « Tout retirer », copyright or not. (Before
+            // 2.0 the same happened by accident: with metadata kept, a repeated --force made it fail.) oxipng's --strip
+            // drops it too, « safe » included. So the metadata ImageIO wrote from the settings (what « Tout conserver »,
+            // « Essentiel » or the chosen categories keep, or only the copyright of « Tout retirer ») is read first and
+            // put back afterwards.
+            let s = job.settings
+            let keptChunks = s.stripsEverything ? [] : PNGChunks.metadata(of: (try? Data(contentsOf: url)) ?? Data())
+            if s.lossyPNG, s.quality() < 95, s.metadata == .stripAll, Tool.pngquant.isAvailable {
+                let q = s.quality()
                 let r = try await ProcessRunner.run(Tool.pngquant.path!, ["--quality=\(max(0, q - 20))-\(q)", "--speed", "3", "--force",
                                                                          "--skip-if-larger", "--ext", ".png", "--strip", "--", url.path])
                 _ = r // 98/99 = quality too low / larger: keep the lossless file
             }
             if Tool.oxipng.isAvailable {
                 var args = ["-o", "3", "-q", "--fast"]
-                args += job.settings.stripsEverything ? ["--strip", "all"] : ["--strip", "safe"]
+                args += s.metadata == .stripAll ? ["--strip", "all"] : ["--strip", "safe"]
                 try? await ProcessRunner.check(.oxipng, args + [url.path], timeout: 300)
             } else if Tool.magick.isAvailable && !Tool.pngquant.isAvailable {
                 let tmp = OutputResolver.tempURL(ext: "png", near: job.near)
@@ -679,6 +684,7 @@ enum ImageEngine {
                     _ = try? FileManager.default.replaceItemAt(url, withItemAt: tmp)
                 } else { try? FileManager.default.removeItem(at: tmp) }
             }
+            if !keptChunks.isEmpty { restoreMetadata(keptChunks, in: url) }
         case "JPEG":
             if job.settings.useMozJPEG, let cjpeg = Tool.mozjpeg.path {
                 let jpegtran = URL(fileURLWithPath: cjpeg).deletingLastPathComponent().appendingPathComponent("jpegtran").path
@@ -695,6 +701,13 @@ enum ImageEngine {
         default: break
         }
         return file
+    }
+
+    /// Puts the metadata chunks read before the PNG optimizers back into `url`, in place of whatever they left.
+    /// A file that is not a readable PNG is left as it is.
+    static func restoreMetadata(_ chunks: [Data], in url: URL) {
+        guard let data = try? Data(contentsOf: url), let fixed = PNGChunks.replacingMetadata(in: data, with: chunks) else { return }
+        try? fixed.write(to: url, options: .atomic)
     }
 
     // MARK: Animated GIF / WebP / APNG

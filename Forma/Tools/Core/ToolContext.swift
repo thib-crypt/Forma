@@ -230,15 +230,26 @@ final class ToolContext: @unchecked Sendable {
             inputs: inputs.count > 1 ? inputs : [],
             inputSize: inputSize,
             outputs: outputs.map { HistoryOutput(path: $0.path, size: $0.totalSize) },
-            formatName: formatName, trashed: lock.withLock { trashed }, note: note,
+            formatName: formatName, trashed: takeTrashed(inputs: inputs, outputs: outputs), note: note,
             duration: Date().timeIntervalSince(started))
         HistoryStore.shared.record(entry)
         let id = HistoryStore.shared.enabled ? entry.id : nil
         lock.withLock {
-            trashed.removeAll()
             if let id { entries.append(id) }
         }
         observer?(.recorded(inputs: inputs, outputs: outputs))
         return id
+    }
+
+    /// The files moved to the Trash for this run only: those its results replaced (same path as one of its outputs)
+    /// and its own inputs. Taken out in one step, so runs recorded at the same time (images traced side by side with
+    /// `--overwrite`) never get each other's files.
+    private func takeTrashed(inputs: [URL], outputs: [URL]) -> [TrashedFile] {
+        let mine = Set((inputs + outputs).map(\.path))
+        return lock.withLock {
+            let taken = trashed.filter { mine.contains($0.original) }
+            trashed.removeAll { mine.contains($0.original) }
+            return taken
+        }
     }
 }

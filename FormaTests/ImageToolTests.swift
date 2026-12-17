@@ -271,3 +271,29 @@ struct AppIconTests {
         #expect(pts.contains { abs($0.x - rect.minX) < 0.5 && abs($0.y - rect.midY) < 200 })
     }
 }
+
+@Suite("Outils image · cache de l'aperçu de Rogner")
+struct FileVersionTests {
+    /// The crop preview cache is keyed on the file as it is on disk: the same file gives the same key, a file
+    /// rewritten or touched gives another one, a missing file none.
+    @Test func keyFollowsTheFileOnDisk() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("forma-version-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("photo.png")
+        try Data(repeating: 1, count: 100).write(to: file)
+        let first = try #require(FileVersion(file))
+        #expect(FileVersion(file) == first)
+        #expect(FileVersion(URL(fileURLWithPath: folder.path + "/./photo.png")) == first)
+        // Same size, later date.
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: file.path)
+        let touched = try #require(FileVersion(file))
+        #expect(touched != first && touched.key != first.key)
+        // Replaced by another file of another size, with the same date.
+        try Data(repeating: 2, count: 150).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: touched.modified!], ofItemAtPath: file.path)
+        #expect(FileVersion(file)?.key != touched.key)
+        try FileManager.default.removeItem(at: file)
+        #expect(FileVersion(file) == nil)
+    }
+}

@@ -118,8 +118,69 @@ struct ChapterNamingTests {
         #expect(ToolNaming.fileSafe("a\\b|c*d\"e<f>g") == "a-b-cdefg")
         #expect(ToolNaming.fileSafe("..caché.  ") == "caché")
         #expect(ToolNaming.fileSafe("deux\nlignes\tet  espaces") == "deux lignes et espaces")
+        #expect(ToolNaming.fileSafe("famille 👨‍👩‍👧") == "famille 👨‍👩‍👧")
         let long = ToolNaming.chapter(book: "B", number: 1, count: 1, title: String(repeating: "x", count: 400))
         #expect(long.count <= 140)
+    }
+
+    @Test func truncationCountsDecomposedBytesAndKeepsCharactersWhole() {
+        // « é » is 2 bytes composed but 3 as the file system gets it (e + accent).
+        #expect(ToolNaming.fileNameBytes("é") == 3)
+        #expect(ToolNaming.fileNameBytes("e\u{301}") == 3)
+        #expect(ToolNaming.fileNameBytes("😀") == 4)
+        let accents = String(repeating: "é", count: 200)
+        let cutAccents = ToolNaming.truncated(accents, toBytes: 255)
+        #expect(cutAccents == String(repeating: "é", count: 85))
+        #expect(ToolNaming.fileNameBytes(cutAccents) == 255)
+        // An emoji is never split, even one made of several (a family is 18 bytes).
+        #expect(ToolNaming.truncated(String(repeating: "😀", count: 100), toBytes: 255) == String(repeating: "😀", count: 63))
+        let family = "👨‍👩‍👧"
+        #expect(ToolNaming.fileNameBytes(family) == 18)
+        #expect(ToolNaming.truncated(String(repeating: family, count: 5), toBytes: 40) == family + family)
+        #expect(ToolNaming.truncated("ab😀", toBytes: 5) == "ab")
+        // A cut name does not end on a space, a dot or a dash.
+        #expect(ToolNaming.truncated("Livre - 01 - Titre", toBytes: 13) == "Livre - 01")
+    }
+
+    @Test func nameExactlyAtTheLimitIsKept() {
+        let exact = String(repeating: "a", count: 253) + "é"     // 253 + 3 = 256 decomposed… one over
+        #expect(ToolNaming.fileNameBytes(exact) == 256)
+        #expect(ToolNaming.truncated(exact, toBytes: 255) == String(repeating: "a", count: 253))
+        let fits = String(repeating: "a", count: 252) + "é"      // exactly 255
+        #expect(ToolNaming.truncated(fits, toBytes: 255) == fits)
+        // The chapter name, its collision number and its extension: exactly 255 bytes stays as it is.
+        let budget = ToolNaming.baseNameBudget(ext: "m4a")
+        #expect(budget == 255 - 5 - 4)
+        let book = String(repeating: "b", count: budget - " - 01 - T".utf8.count)
+        let atLimit = ToolNaming.chapter(book: book, number: 1, count: 2, title: "T", maxBytes: budget)
+        #expect(atLimit == book + " - 01 - T")
+        #expect(ToolNaming.fileNameBytes(atLimit + " 9999.m4a") == 255)
+        // One byte over: the end goes, the number and the title stay.
+        #expect(ToolNaming.chapter(book: book + "b", number: 1, count: 2, title: "T", maxBytes: budget) == book + " - 01 - T")
+        // The watched folder's prefix and suffix take their share (« pré- » is 6 bytes decomposed).
+        #expect(ToolNaming.baseNameBudget(ext: "m4a", around: "pré-") == budget - 6)
+    }
+
+    @Test func longChapterNamesFitAFileNameAndKeepTheirNumber() throws {
+        let book = String(repeating: "Les Misérables ", count: 12)          // 180 characters, accents
+        let title = "Chapitre 😀 où l'on découvre " + String(repeating: "日本語の", count: 30)
+        let budget = ToolNaming.baseNameBudget(ext: "m4b", around: "pré-" + "-fin")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("forma-names-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for n in [1, 12] {
+            let name = ToolNaming.chapter(book: book, number: n, count: 12, title: title, maxBytes: budget)
+            #expect(ToolNaming.fileNameBytes(name) <= budget)
+            #expect(name.contains(n == 1 ? " - 01 - " : " - 12 - "))
+            #expect(name.hasPrefix("Les Misérables"))
+            #expect(name.components(separatedBy: " - ").last?.hasPrefix("Chapitre 😀 où") == true)
+            // The real file system takes it, with everything that goes around it.
+            let file = folder.appendingPathComponent("pré-" + name + "-fin 9999.m4b")
+            #expect(FileManager.default.createFile(atPath: file.path, contents: Data()))
+        }
+        // Without truncation the same name is refused.
+        let whole = "pré-" + ToolNaming.chapter(book: book, number: 1, count: 12, title: title) + "-fin.m4b"
+        #expect(!FileManager.default.createFile(atPath: folder.appendingPathComponent(whole).path, contents: Data()))
     }
 
     @Test func outputNames() {

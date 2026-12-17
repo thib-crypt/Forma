@@ -371,7 +371,7 @@ final class ToolStore {
             summary = failure
         } else if made.isEmpty {
             failed = failures > 0
-            summary = stopped ? "Arrêté : rien n'a été écrit"
+            summary = stopped ? (entries.isEmpty ? "Arrêté : rien n'a été écrit" : "Arrêté : ce qui était fini est dans l'Historique")
                 : failures > 0 ? "\(failures) échec\(failures > 1 ? "s" : "")"
                 : skipped > 0 ? "Rien n'a été écrit : \(skipped) fichier\(skipped > 1 ? "s" : "") ignoré\(skipped > 1 ? "s" : "")" : nil
         } else {

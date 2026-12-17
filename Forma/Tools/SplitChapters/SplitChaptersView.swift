@@ -33,7 +33,8 @@ struct SplitChaptersList: View {
 
     private func fileName(_ item: ToolItem, _ chapters: [MediaChapter], _ n: Int) -> String {
         let ext = prefs.prefs.tools.splitChapters.format.ext(for: item.url.pathExtension)
-        return ToolNaming.chapter(book: ToolNaming.base(item.url), number: n + 1, count: chapters.count, title: chapters[n].title) + ".\(ext)"
+        return ToolNaming.chapter(book: ToolNaming.base(item.url), number: n + 1, count: chapters.count, title: chapters[n].title,
+                                  maxBytes: ToolNaming.baseNameBudget(ext: ext)) + ".\(ext)"
     }
 
     @ViewBuilder private func menu(for item: ToolItem) -> some View {
@@ -99,7 +100,8 @@ struct SplitChaptersBar: View {
         let book = item.map { ToolNaming.base($0.url) } ?? "Livre"
         let title = item?.media?.chapters.first?.title ?? "Titre"
         let ext = format.ext(for: item?.url.pathExtension ?? "m4b")
-        return ToolNaming.chapter(book: book, number: 1, count: item?.media?.chapters.count ?? 9, title: title) + ".\(ext)"
+        return ToolNaming.chapter(book: book, number: 1, count: item?.media?.chapters.count ?? 9, title: title,
+                                  maxBytes: ToolNaming.baseNameBudget(ext: ext)) + ".\(ext)"
     }
 
     var body: some View {
