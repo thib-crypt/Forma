@@ -99,14 +99,14 @@ enum MediaEngine {
         // 2) Hardware encode, 3) software fallback
         let hw = job.video.hardwareAcceleration
         do {
-            try await run(try arguments(job, info: info, out: out, hardware: hw), duration: duration, progress: progress)
+            try await encode(try arguments(job, info: info, out: out, hardware: hw), out: out, duration: duration, progress: progress)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             guard hw, job.format.kind == .video else { throw error }
             try? FileManager.default.removeItem(at: out)
             progress(0)
-            try await run(try arguments(job, info: info, out: out, hardware: false), duration: duration, progress: progress)
+            try await encode(try arguments(job, info: info, out: out, hardware: false), out: out, duration: duration, progress: progress)
         }
         guard out.fileSize > 0 else { throw ToolError("Le fichier de sortie n'a pas été créé.") }
         return out
@@ -120,10 +120,32 @@ enum MediaEngine {
     }
 
     private static func run(_ args: [String], duration: Double, progress: @escaping @Sendable (Double) -> Void) async throws {
-        try await ProcessRunner.check(.ffmpeg, args, timeout: 6 * 3600) { line in
+        guard let ffmpeg = Tool.ffmpeg.path else {
+            throw ToolError("\(Tool.ffmpeg.label) n'est pas installé — `brew install \(Tool.ffmpeg.brewFormula)`")
+        }
+        let r = try await ProcessRunner.run(ffmpeg, args, timeout: 6 * 3600) { line in
             if line.hasPrefix("out_time_us=") || line.hasPrefix("out_time_ms="), let v = Double(line.split(separator: "=").last ?? "") {
                 progress(min(0.99, (v / 1_000_000) / duration))
             }
+        }
+        try Task.checkCancellation()
+        guard r.status == 0 else {
+            if args.contains("aac_at"), AudioEncoderLimits.appleAACRefused(stderr: r.stderr) { throw AppleAACRefused() }
+            throw ToolError(ProcessRunner.humanize(tool: .ffmpeg, stderr: r.stderr, status: r.status))
+        }
+    }
+
+    /// Apple's AAC encoder would not open for this sound (a sample rate or channel count it does not take).
+    private struct AppleAACRefused: Error {}
+
+    /// One encode. When Apple's AAC encoder refuses the sound, once more with ffmpeg's own AAC encoder.
+    private static func encode(_ args: [String], out: URL, duration: Double, progress: @escaping @Sendable (Double) -> Void) async throws {
+        do {
+            try await run(args, duration: duration, progress: progress)
+        } catch is AppleAACRefused {
+            try? FileManager.default.removeItem(at: out)
+            progress(0)
+            try await run(AudioEncoderLimits.nativeAAC(args), duration: duration, progress: progress)
         }
     }
 
@@ -152,7 +174,8 @@ enum MediaEngine {
                                               "ipod": ["aac", "alac"], "matroska": [], "webm": ["opus", "vorbis"], "mpegts": ["aac", "mp3", "ac3", "mp2"]]
         if forcedA == "-" { args += ["-an"] }
         else if let a = info.audioCodec, c == "matroska" || audioOK[c]?.contains(a) == true { args += ["-c:a", "copy"] }
-        else { args += audioCodecArgs(defaultAudio(container: c, forced: forcedA), settings: job.audio, bitrate: job.video.audioBitrate) }
+        else { args += audioCodecArgs(defaultAudio(container: c, forced: forcedA), settings: job.audio, bitrate: job.video.audioBitrate,
+                                      sampleRate: info.sampleRate, channels: info.audioChannels) }
         if let softSub { args += ["-map", "1:s", "-c:s", softSub.1] }
         if vcodec == "hevc" && ["mp4", "mov", "ipod"].contains(c) { args += ["-tag:v", "hvc1"] }
         args += metadataArgs(job.image)
@@ -250,7 +273,9 @@ enum MediaEngine {
             } else {
                 a += ["-vn"]
             }
-            a += audioCodecArgs(codec, settings: job.audio, bitrate: nil, compress: job.compress)
+            a += audioCodecArgs(codec, settings: job.audio, bitrate: nil, compress: job.compress,
+                                sampleRate: job.audio.sampleRate ?? (codec == "libopus" ? 48_000 : info.sampleRate),
+                                channels: job.audio.effectiveMono ? 1 : info.audioChannels)
             var af: [String] = []
             if job.video.playbackSpeed != 1 { af += atempo(job.video.playbackSpeed) }
             if job.audio.normalize { af.append("loudnorm=I=-16:TP=-1.5:LRA=11") }
@@ -318,7 +343,8 @@ enum MediaEngine {
                 a += ["-an"]
             } else {
                 a += ["-map", "0:a:0?"]
-                a += audioCodecArgs(audioCodec, settings: job.audio, bitrate: job.video.audioBitrate)
+                a += audioCodecArgs(audioCodec, settings: job.audio, bitrate: job.video.audioBitrate,
+                                    sampleRate: info.sampleRate, channels: info.audioChannels)
                 if job.video.playbackSpeed != 1 { a += ["-af", atempo(job.video.playbackSpeed).joined(separator: ",")] }
             }
             // Soft subtitles
@@ -382,8 +408,12 @@ enum MediaEngine {
         }
     }
 
-    static func audioCodecArgs(_ codec: String, settings s: AudioSettings, bitrate: Int?, compress: Bool = false) -> [String] {
-        let br = bitrate ?? s.effectiveBitrate
+    /// `sampleRate` and `channels`: those of the encoded sound when known (0 otherwise), to keep Apple's AAC encoder
+    /// within the bitrates it takes.
+    static func audioCodecArgs(_ codec: String, settings s: AudioSettings, bitrate: Int?, compress: Bool = false,
+                               sampleRate: Int = 0, channels: Int = 0) -> [String] {
+        var br = bitrate ?? s.effectiveBitrate
+        if codec == "aac_at" { br = AudioEncoderLimits.appleAACBitrate(br, sampleRate: sampleRate, channels: channels) }
         var a = ["-c:a", codec]
         switch codec {
         case "libmp3lame":
