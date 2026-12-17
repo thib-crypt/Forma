@@ -349,6 +349,23 @@ enum DownloadWorkspace {
     /// Every file of a download is named after this in its folder: `video.mp4`, `video.fr.srt`, `video.f137.mp4.part`.
     static let stem = "video"
 
+    /// Name of the folder of a link at a quality: the SHA-256 of both, in full. Two links of one site, or one link at
+    /// two qualities, never share a folder (the first name kept only about 36 bytes of the link, and no quality).
+    static func key(link: String, quality: DownloadQuality) -> String {
+        SHA256.hash(data: Data("\(link)\n\(quality.rawValue)".utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static let hexDigits = Set("0123456789abcdef")
+
+    /// Whether a folder left in Forma's download cache can go, `idle` seconds after its last change. A folder named
+    /// after a key waits 30 days for its download to be resumed. Any other folder (an old name from before the
+    /// SHA-256 keys, whose partial files the new names cannot resume; the folder of its own of a run that ended
+    /// without cleaning up) goes after an hour without change. A folder a run holds is skipped by the caller.
+    static func isStale(name: String, idle: TimeInterval) -> Bool {
+        let isKey = name.count == 64 && name.allSatisfy(hexDigits.contains)
+        return idle > (isKey ? 30 * 86_400 : 3_600)
+    }
+
     /// Containers a download can end in, the most likely first.
     static let mediaExtensions = ["mp4", "m4a", "mov", "m4v", "mkv", "webm", "mp3", "aac", "opus", "ogg", "oga", "flac",
                                   "wav", "flv", "3gp", "avi", "ts"]

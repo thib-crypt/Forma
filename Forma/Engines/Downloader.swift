@@ -284,23 +284,44 @@ enum VideoDownloader {
 
         /// The folder of a link at a quality, kept between attempts.
         static func folder(for request: Request) -> URL {
-            let key = Data("\(request.link)|\(request.quality.rawValue)".utf8).base64EncodedString()
-                .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-").prefix(48)
-            return root.appendingPathComponent(String(key), isDirectory: true)
+            root.appendingPathComponent(DownloadWorkspace.key(link: request.link, quality: request.quality), isDirectory: true)
         }
 
         static func open(for request: Request) throws -> Workspace {
             let fm = FileManager.default
             let shared = folder(for: request)
             try fm.createDirectory(at: shared, withIntermediateDirectories: true)
-            if let fd = Self.lock(shared) { return Workspace(folder: shared, resumable: true, descriptor: fd) }
-            let own = root.appendingPathComponent("\(shared.lastPathComponent).\(UUID().uuidString)", isDirectory: true)
-            try fm.createDirectory(at: own, withIntermediateDirectories: true)
-            guard let fd = Self.lock(own) else {
-                try? fm.removeItem(at: own)
-                throw DownloadError(failure: .other, detail: "dossier de travail indisponible (\(own.path))")
+            let workspace: Workspace
+            if let fd = Self.lock(shared) {
+                workspace = Workspace(folder: shared, resumable: true, descriptor: fd)
+            } else {
+                let own = root.appendingPathComponent("\(shared.lastPathComponent).\(UUID().uuidString)", isDirectory: true)
+                try fm.createDirectory(at: own, withIntermediateDirectories: true)
+                guard let fd = Self.lock(own) else {
+                    try? fm.removeItem(at: own)
+                    throw DownloadError(failure: .other, detail: "dossier de travail indisponible (\(own.path))")
+                }
+                workspace = Workspace(folder: own, resumable: false, descriptor: fd)
             }
-            return Workspace(folder: own, resumable: false, descriptor: fd)
+            prune()
+            return workspace
+        }
+
+        /// Removes the folders of the download cache that can go (`DownloadWorkspace.isStale`), unless a run holds
+        /// them. Their last change is the newest date of the folder and of its files (a partial file grows).
+        static func prune(now: Date = Date()) {
+            let fm = FileManager.default
+            guard let names = try? fm.contentsOfDirectory(atPath: root.path) else { return }
+            func modified(_ url: URL) -> Date { (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast }
+            for name in names where !name.hasPrefix(".") {
+                let folder = root.appendingPathComponent(name, isDirectory: true)
+                let files = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
+                let last = files.map { modified(folder.appendingPathComponent($0)) }.reduce(modified(folder), max)
+                guard DownloadWorkspace.isStale(name: name, idle: now.timeIntervalSince(last)), let fd = lock(folder) else { continue }
+                try? fm.removeItem(at: folder)
+                flock(fd, LOCK_UN)
+                Darwin.close(fd)
+            }
         }
 
         /// An exclusive lock on `<folder>/.lock`, or nil when another run holds it.

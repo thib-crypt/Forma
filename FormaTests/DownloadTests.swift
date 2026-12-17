@@ -224,6 +224,32 @@ struct DownloadLinkTests {
 
 @Suite("Télécharger une vidéo · dossier de travail et noms")
 struct DownloadWorkspaceTests {
+    @Test func eachLinkAndQualityHasItsOwnFolder() {
+        let a = "https://www.youtube.com/watch?v=dQw4w9WgXcQ", b = "https://www.youtube.com/watch?v=dQw4w9WgXcR"
+        let key = DownloadWorkspace.key(link: a, quality: .p720)
+        #expect(key.count == 64 && key.allSatisfy { "0123456789abcdef".contains($0) })
+        #expect(key == DownloadWorkspace.key(link: a, quality: .p720))
+        // Same site, same long prefix: the old key (36 bytes of the link) gave both links one folder.
+        #expect(key != DownloadWorkspace.key(link: b, quality: .p720))
+        // One link at two qualities: two folders (the old key ignored the quality).
+        #expect(key != DownloadWorkspace.key(link: a, quality: .p1080))
+        #expect(DownloadWorkspace.key(link: a, quality: .audioOnly) != DownloadWorkspace.key(link: a, quality: .best))
+    }
+
+    @Test func leftFoldersThatCanGo() {
+        let key = DownloadWorkspace.key(link: "https://e.com/v", quality: .best)
+        let hour: TimeInterval = 3_600, day: TimeInterval = 86_400
+        // A key folder waits a month for its download to be resumed.
+        #expect(!DownloadWorkspace.isStale(name: key, idle: 29 * day))
+        #expect(DownloadWorkspace.isStale(name: key, idle: 31 * day))
+        // Old names (base64 of the link, before SHA-256) and folders of their own go after an hour without change.
+        let old = "aHR0cHM6Ly93d3cueW91dHViZS5jb20vd2F0Y2g_dj1kUXc0"
+        #expect(!DownloadWorkspace.isStale(name: old, idle: 0.5 * hour))
+        #expect(DownloadWorkspace.isStale(name: old, idle: 2 * hour))
+        #expect(DownloadWorkspace.isStale(name: key + "." + UUID().uuidString, idle: 2 * hour))
+        #expect(!DownloadWorkspace.isStale(name: key.uppercased(), idle: 0))
+    }
+
     @Test func theResultIsExactlyVideoDotContainer() {
         // Partial files, streams waiting for the merge, subtitles and Forma's own files are not the result.
         let names = [".lock", "video.f137.mp4", "video.f140.m4a.part", "video.fr.srt", "video.mp4.ytdl", ".forma-1.mp4",
