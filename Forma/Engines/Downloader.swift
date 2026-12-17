@@ -556,10 +556,11 @@ enum VideoDownloader {
         // `video.mp4` in the download's folder: the source itself when the name is the same, or what an earlier
         // attempt left there.
         let out = workspace.folder.appendingPathComponent("\(DownloadWorkspace.stem).\(ext)")
+        let replacesSource = out.resolvingSymlinksInPath().path == file.resolvingSymlinksInPath().path
         if fm.fileExists(atPath: out.path) { try fm.removeItem(at: out) }
         try fm.moveItem(at: temp, to: out)
         converted = true
-        if out.standardizedFileURL != file.standardizedFileURL { try? fm.removeItem(at: file) }
+        if !replacesSource { try? fm.removeItem(at: file) }
         return out
     }
 }
