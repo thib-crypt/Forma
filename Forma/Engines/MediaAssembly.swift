@@ -64,13 +64,14 @@ enum MediaAssembly {
     /// of MP3); ffprobe's reading when AVFoundation finds none. Empty when the file has none.
     static func chapters(_ url: URL, probe: MediaInfo? = nil) async -> [MediaChapter] {
         var list = await avChapters(url)
+        var p = probe
         if list.isEmpty {
-            var p = probe
             if p == nil { p = await self.probe(url) }
             list = p?.chapters ?? []
         }
+        if p == nil, list.contains(where: { $0.end <= $0.start }) { p = await self.probe(url) }
         // Keep real, ordered chapters; the last one runs to the end of the file when it says nothing.
-        let length = probe?.duration ?? 0
+        let length = p?.duration ?? 0
         return list.sorted { $0.start < $1.start }.compactMap { c in
             var c = c
             if c.end <= c.start, length > c.start { c.end = length }
@@ -86,10 +87,12 @@ enum MediaAssembly {
         var out: [MediaChapter] = []
         for g in groups {
             let start = g.timeRange.start.seconds, length = g.timeRange.duration.seconds
-            guard start.isFinite, length.isFinite else { continue }
+            guard start.isFinite else { continue }
+            // The last chapter of an Ogg file comes without a length: it runs to the end of the file (below).
             let item = AVMetadataItem.metadataItems(from: g.items, filteredByIdentifier: .commonIdentifierTitle).first
             let title = try? await item?.load(.stringValue)
-            out.append(MediaChapter(start: start, end: start + length, title: title?.trimmingCharacters(in: .whitespacesAndNewlines)))
+            out.append(MediaChapter(start: start, end: length.isFinite ? start + length : start,
+                                    title: title?.trimmingCharacters(in: .whitespacesAndNewlines)))
         }
         return out
     }
@@ -231,8 +234,13 @@ enum MediaAssembly {
         let ext = out.pathExtension.lowercased()
         // Never copied into FLAC: its header would keep the whole book's length (encoded again, without loss).
         let copy = ext != "flac" && (info.audioCodec.map { ConcatPlanner.containerTakes(audio: $0, ext: ext) } ?? false)
-        var args = ["-ss", SlideshowGeometry.seconds(chapter.start), "-i", input.path,
-                    "-t", SlideshowGeometry.seconds(chapter.duration), "-map", "0:a:0"]
+        // A stream copy that seeks on the input can start at the packet before the chapter, or at the start of the book
+        // (Matroska: the chapter kept everything before it). Only MP4 hides that lead-in (edit list). Elsewhere the copy
+        // seeks a little before the chapter on the input, then drops the packets before it on the output.
+        let leadIn = copy && !["m4a", "m4b", "mp4", "mov"].contains(ext) ? min(chapter.start, 10) : 0
+        var args = ["-ss", SlideshowGeometry.seconds(chapter.start - leadIn), "-i", input.path]
+        if leadIn > 0 { args += ["-ss", SlideshowGeometry.seconds(leadIn)] }
+        args += ["-t", SlideshowGeometry.seconds(chapter.duration), "-map", "0:a:0"]
         if info.hasCoverArt, AudioOutputFormat.storesCover(ext) {
             args += ["-map", "0:v:0?", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
         }
