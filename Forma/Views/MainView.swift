@@ -27,6 +27,15 @@ struct ToolSidebar: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        // The footer sits under the list, not over it (`safeAreaInset`): without a background of its own, the tools
+        // scrolled through its rows when the window is not tall enough for all of them.
+        VStack(spacing: 0) {
+            toolList
+            SidebarFooter()
+        }
+    }
+
+    private var toolList: some View {
         List(selection: Binding<ToolID?>(get: { model.tool }, set: { if let t = $0 { model.tool = t } })) {
             ForEach(ToolSection.allCases) { section in
                 let tools = section.tools.filter(\.isAvailable)
@@ -40,7 +49,6 @@ struct ToolSidebar: View {
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) { SidebarFooter() }
     }
 
     private func rows(_ tools: [ToolID]) -> some View {
