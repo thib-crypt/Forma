@@ -148,6 +148,7 @@ struct DownloadFailureTests {
         ("ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users.", .ageRestricted),
         ("ERROR: Unsupported URL: https://example.com/", .unsupported),
         ("ERROR: [youtube] abc: Requested format is not available. Use --list-formats", .qualityUnavailable),
+        ("ERROR: [youtube] abc: No video formats found!; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues", .noFormats),
         ("ERROR: [youtube] abc: This live event will begin in 3 hours.", .notLive),
         ("ERROR: Unable to download webpage: <urlopen error [Errno 8] nodename nor servname provided>", .network),
         ("ERROR: something new", .other),
@@ -159,6 +160,25 @@ struct DownloadFailureTests {
 
     @Test func drmWinsOverEverythingElse() {
         #expect(DownloadFailure.classify("WARNING: HTTP Error 429\nERROR: This video is DRM protected") == .drm)
+    }
+
+    /// A yt-dlp of November 2024 on YouTube: « Requested format is not available » while it only read the link.
+    @Test func anOldYtDlpIsBlamedRatherThanTheQuality() {
+        let youtube = "ERROR: [youtube] abc: Requested format is not available. Use --list-formats for a list of available formats"
+        #expect(DownloadFailure.classify(youtube, reading: true, outdated: true) == .outdatedTool)
+        #expect(DownloadFailure.classify(youtube, reading: false, outdated: true) == .outdatedTool)
+        #expect(DownloadFailure.classify(youtube, reading: true, outdated: false) == .noFormats)
+        #expect(DownloadFailure.classify(youtube, reading: false, outdated: false) == .qualityUnavailable)
+        #expect(DownloadFailure.classify("ERROR: unable to download video data: HTTP Error 403: Forbidden", reading: false, outdated: true) == .outdatedTool)
+    }
+
+    @Test func anOldYtDlpDoesNotHideWhatIsWrongWithTheVideo() {
+        for (stderr, expected) in [("ERROR: [youtube] abc: Private video", DownloadFailure.privateVideo),
+                                   ("ERROR: This video is DRM protected", .drm),
+                                   ("ERROR: Unsupported URL: https://example.com/", .unsupported),
+                                   ("ERROR: Unable to download webpage: timed out", .network)] {
+            #expect(DownloadFailure.classify(stderr, reading: true, outdated: true) == expected)
+        }
     }
 
     @Test func detailIsTheLastErrorWithoutItsPrefix() {

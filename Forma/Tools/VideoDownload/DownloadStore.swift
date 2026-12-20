@@ -26,6 +26,8 @@ final class DownloadItem: Identifiable {
     var transcript: URL?
     /// Something to know about a link that worked (no transcript…).
     var warning: String?
+    /// The link failed because yt-dlp is too old for it: the banner offers the update.
+    var needsNewerTool = false
     var historyID: UUID?
 
     init(link: String, quality: DownloadQuality) {
@@ -93,6 +95,7 @@ final class DownloadStore {
     func checkTool(force: Bool = false) {
         guard force || tool == .unknown else { return }
         if case .installing = tool { return }
+        let previous = binary
         tool = .checking
         jsRuntime = YtDlp.jsRuntime()?.name
         Task {
@@ -100,6 +103,7 @@ final class DownloadStore {
             if case .installing = tool { return }
             managed = all.first { $0.source == .managed }
             tool = YtDlp.best(of: all).map(ToolState.ready) ?? .missing
+            retryAfterToolChange(from: previous)
             readPending()
         }
     }
@@ -144,8 +148,21 @@ final class DownloadStore {
                 }
             }
             isUpdatingTool = false
+            retryAfterToolChange(from: previous)
             readPending()
         }
+    }
+
+    /// Links an old yt-dlp could not handle are tried again by themselves once another one is in use.
+    private func retryAfterToolChange(from previous: YtDlpBinary?) {
+        guard let binary, binary != previous else { return }
+        items.filter(\.needsNewerTool).forEach(reset)
+    }
+
+    /// Offered above the list: an old yt-dlp failed on a link, and Forma's copy would be newer.
+    var suggestsToolUpdate: Bool {
+        guard let version = binary?.version, version.isOutdated() else { return false }
+        return items.contains(where: \.needsNewerTool)
     }
 
     // MARK: List
@@ -194,10 +211,20 @@ final class DownloadStore {
     }
 
     func retry(_ item: DownloadItem) {
+        reset(item)
+        readPending()
+    }
+
+    private func reset(_ item: DownloadItem) {
         guard !item.isWorking else { return }
         item.warning = nil
+        item.needsNewerTool = false
         item.status = item.probe == nil ? .reading : .ready
-        readPending()
+    }
+
+    private func fail(_ item: DownloadItem, _ error: Error) {
+        item.needsNewerTool = (error as? DownloadError)?.failure == .outdatedTool
+        item.status = .failed(error.localizedDescription)
     }
 
     /// Reads the links waiting (title, qualities, size), 3 at a time.
@@ -213,7 +240,7 @@ final class DownloadStore {
                     if item.status == .reading { item.status = .ready }
                 } catch is CancellationError {
                 } catch {
-                    if item.status == .reading { item.status = .failed(error.localizedDescription) }
+                    if item.status == .reading { fail(item, error) }
                 }
                 reading[item.id] = nil
                 readPending()
@@ -233,7 +260,11 @@ final class DownloadStore {
         case .checking, .unknown, .installing: return "Recherche de yt-dlp…"
         case .ready: break
         }
-        if downloadable.isEmpty { return "Tout est déjà téléchargé" }
+        if downloadable.isEmpty {
+            let failures = items.filter { if case .failed = $0.status { true } else { false } }.count
+            guard failures > 0 else { return "Tout est déjà téléchargé" }
+            return "\(failures) échec\(failures > 1 ? "s" : "") · clic droit sur la ligne pour réessayer"
+        }
         return nil
     }
 
@@ -279,8 +310,7 @@ final class DownloadStore {
                     item.status = .cancelled
                     stopped = true
                 } catch {
-                    item.status = ctx.isCancelled ? .cancelled : .failed(error.localizedDescription)
-                    if ctx.isCancelled { stopped = true }
+                    if ctx.isCancelled { item.status = .cancelled; stopped = true } else { fail(item, error) }
                 }
             }
             finish(made: made, stopped: stopped, elapsed: Date().timeIntervalSince(started))

@@ -197,7 +197,7 @@ struct ProgressGate: Sendable {
 /// Why a download failed, read from yt-dlp's messages, in French.
 enum DownloadFailure: String, Equatable, Sendable {
     case privateVideo, region, members, removed, rateLimit, botCheck, drm, ageRestricted, unsupported,
-         qualityUnavailable, network, notLive, playlist, toolMissing, other
+         qualityUnavailable, noFormats, outdatedTool, network, notLive, playlist, toolMissing, other
 
     var message: String {
         switch self {
@@ -211,6 +211,8 @@ enum DownloadFailure: String, Equatable, Sendable {
         case .ageRestricted: "Cette vidéo est soumise à une limite d'âge : il faut être connecté pour la voir."
         case .unsupported: "Ce lien ne mène pas à une vidéo que Forma sait télécharger."
         case .qualityUnavailable: "Ce lien ne propose pas cette qualité. Essayez « Meilleure »."
+        case .noFormats: "yt-dlp n'a trouvé aucune vidéo à télécharger derrière ce lien."
+        case .outdatedTool: "yt-dlp est trop ancien pour ce lien : mettez-le à jour."
         case .network: "Le site ne répond pas. Vérifiez le lien et la connexion à Internet."
         case .notLive: "C'est un direct : il ne se télécharge qu'une fois terminé."
         case .playlist: "C'est une liste de lecture : ajoutez plutôt les liens des vidéos."
@@ -236,11 +238,25 @@ enum DownloadFailure: String, Equatable, Sendable {
         if has("requested format is not available", "requested format not available") { return .qualityUnavailable }
         if has("video unavailable", "has been removed", "no longer available", "account associated with this video has been terminated",
                "does not exist", "http error 404", "http error 410", "video has been deleted", "this video is unavailable") { return .removed }
-        if has("unsupported url", "no video formats found", "no media found", "is not a valid url") { return .unsupported }
+        if has("no video formats found") { return .noFormats }
+        if has("unsupported url", "no media found", "is not a valid url") { return .unsupported }
         if has("unable to download webpage", "getaddrinfo", "failed to resolve", "name or service not known",
                "network is unreachable", "timed out", "connection reset", "nodename nor servname", "urlopen error",
                "connection refused", "ssl:") { return .network }
         return .other
+    }
+
+    /// `classify`, knowing what was asked and how old yt-dlp is.
+    /// - `reading`: the link was only read (`-J`), no quality was asked: « format not available » then means yt-dlp
+    ///   found nothing to download, not that the quality chosen is missing.
+    /// - `outdated`: sites change, and an old yt-dlp fails in ways that say nothing of its age (no formats, HTTP 400 or
+    ///   403, errors it cannot explain). The message then says to update it. Errors about the video itself (private,
+    ///   removed, protected…) keep theirs.
+    static func classify(_ stderr: String, reading: Bool, outdated: Bool) -> DownloadFailure {
+        var failure = classify(stderr)
+        if reading, failure == .qualityUnavailable { failure = .noFormats }
+        if outdated, [.noFormats, .qualityUnavailable, .other].contains(failure) { return .outdatedTool }
+        return failure
     }
 
     /// The last error line of yt-dlp, without its prefix, for the details shown under the French message.

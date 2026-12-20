@@ -271,7 +271,10 @@ extension CLI {
                 }
                 let failure = (error as? DownloadError)?.failure
                 reporter.failed(URL(string: link), error)
-                if reporter.isText { fputs("✗ \(link) : \(error.localizedDescription)\n", stderr) }
+                if reporter.isText {
+                    let hint = failure == .outdatedTool ? " (forma download --install)" : ""
+                    fputs("✗ \(link) : \(error.localizedDescription)\(hint)\n", stderr)
+                }
                 var entry: [String: Any] = ["link": link, "error": error.localizedDescription]
                 if let failure { entry["reason"] = failure.rawValue }
                 if let d = (error as? DownloadError)?.detail, !d.isEmpty { entry["detail"] = d }

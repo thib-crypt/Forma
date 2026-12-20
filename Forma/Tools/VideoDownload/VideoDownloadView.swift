@@ -119,6 +119,15 @@ struct YtDlpBanner: View {
                 }
             case .ready where store.toolMessage != nil:
                 messageBanner
+            case .ready(let binary) where store.suggestsToolUpdate:
+                banner(symbol: "exclamationmark.triangle",
+                       text: "yt-dlp \(binary.version?.description ?? "") (\(binary.source.label)) est trop ancien pour lire ce lien. Forma peut installer sa propre copie à jour, vérifiée (SHA-256), puis réessayer.",
+                       tint: .orange) {
+                    Button(store.managed == nil ? "Installer la copie de Forma" : "Mettre à jour") { store.installTool() }
+                        .buttonStyle(.glassProminent)
+                        .fixedSize()
+                        .disabled(!store.canUpdateTool)
+                }
             case .ready where store.jsRuntime == nil && !store.items.isEmpty:
                 banner(symbol: "exclamationmark.triangle",
                        text: "Aucun moteur JavaScript (deno, node ou bun) : certaines vidéos YouTube peuvent manquer de qualités. « brew install deno » règle cela.",
@@ -274,18 +283,19 @@ struct VideoDownloadTable: View {
                 }
                 .help(item.link)
             }
+            .width(min: 150, ideal: 190)   // the ideals add up to the narrowest window
             TableColumn("Qualité") { item in
                 QualityCell(item: item)
             }
-            .width(min: 90, ideal: 120, max: 150)
+            .width(min: 130, ideal: 130, max: 140)
             TableColumn("Taille") { item in
                 Text(sizeText(item)).monospacedDigit().foregroundStyle(.secondary)
             }
-            .width(min: 60, ideal: 80, max: 110)
+            .width(min: 60, ideal: 70, max: 90)
             TableColumn("État") { item in
                 DownloadStatusCell(item: item)
             }
-            .width(min: 140, ideal: 210)
+            .width(min: 180, ideal: 190)
         }
         .alternatingRowBackgrounds()
         .contextMenu(forSelectionType: DownloadItem.ID.self) { ids in
@@ -339,7 +349,7 @@ struct QualityCell: View {
             }
             .labelsHidden()
             .pickerStyle(.menu)
-            .fixedSize()
+            .frame(maxWidth: .infinity, alignment: .leading)   // never wider than its column
         }
     }
 
@@ -351,6 +361,12 @@ struct QualityCell: View {
 
 struct DownloadStatusCell: View {
     let item: DownloadItem
+    /// Increased on the accent colour of a selected row, where red and green cannot be read.
+    @Environment(\.backgroundProminence) private var prominence
+
+    private func tint(_ color: Color) -> AnyShapeStyle {
+        prominence == .increased ? AnyShapeStyle(.primary) : AnyShapeStyle(color)
+    }
 
     var body: some View {
         switch item.status {
@@ -378,12 +394,12 @@ struct DownloadStatusCell: View {
                 Label(item.transcript != nil ? "Vidéo et transcription" : "Téléchargé", systemImage: "checkmark.circle.fill")
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.green)
+            .foregroundStyle(tint(.green))
             .font(.callout)
             .help(item.file.map { "Afficher « \($0.lastPathComponent) » dans le Finder" } ?? "")
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red).font(.callout).lineLimit(1)
+                .foregroundStyle(tint(.red)).font(.callout).lineLimit(2)
                 .help(message)
         case .cancelled:
             Label("Arrêté", systemImage: "pause.circle").foregroundStyle(.secondary).font(.callout)

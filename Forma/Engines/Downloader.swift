@@ -225,8 +225,10 @@ struct DownloadError: LocalizedError, Equatable {
         failure == .other ? (detail.isEmpty ? failure.message : "Le téléchargement a échoué : \(detail)") : failure.message
     }
 
-    static func from(stderr: String) -> DownloadError {
-        DownloadError(failure: DownloadFailure.classify(stderr), detail: DownloadFailure.detail(stderr))
+    /// `reading`: yt-dlp only read the link (see `DownloadFailure.classify`).
+    static func from(stderr: String, binary: YtDlpBinary, reading: Bool) -> DownloadError {
+        DownloadError(failure: DownloadFailure.classify(stderr, reading: reading, outdated: binary.version?.isOutdated() ?? false),
+                      detail: DownloadFailure.detail(stderr))
     }
 }
 
@@ -246,7 +248,7 @@ enum VideoDownloader {
         let args = YtDlpArguments.probe(link, jsRuntime: await YtDlp.jsRuntime(for: binary), ffmpeg: YtDlp.ffmpeg, cacheDir: YtDlp.cacheFolder.path)
         let r = try await ProcessRunner.run(binary.path, args, timeout: 180)
         try Task.checkCancellation()
-        guard r.status == 0 else { throw DownloadError.from(stderr: r.stderr) }
+        guard r.status == 0 else { throw DownloadError.from(stderr: r.stderr, binary: binary, reading: true) }
         let probe: VideoProbe
         do { probe = try VideoProbe(json: r.stdout) } catch {
             throw DownloadError(failure: .other, detail: "réponse de yt-dlp illisible")
@@ -380,7 +382,7 @@ enum VideoDownloader {
             if let p = tracker.handle(event) { onProgress(p) }
         }
         try Task.checkCancellation()
-        guard r.status == 0 else { throw DownloadError.from(stderr: r.stderr) }
+        guard r.status == 0 else { throw DownloadError.from(stderr: r.stderr, binary: binary, reading: false) }
         let names = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
         // The file yt-dlp reports, as long as it is in the download's folder; else `video.<ext>` there. Never a file
         // anywhere else.

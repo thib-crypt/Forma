@@ -260,8 +260,8 @@ extension CLI {
         case let e as DownloadError:
             switch e.failure {
             case .network, .rateLimit, .botCheck: return .serverUnreachable
-            case .toolMissing: return .toolMissing
-            case .drm, .unsupported, .playlist, .notLive, .qualityUnavailable: return .unsupportedFormat
+            case .toolMissing, .outdatedTool: return .toolMissing
+            case .drm, .unsupported, .playlist, .notLive, .qualityUnavailable, .noFormats: return .unsupportedFormat
             default: return .generic
             }
         case let e as FetchError:
