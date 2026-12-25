@@ -594,6 +594,9 @@ struct Preferences: Codable, Equatable, Sendable {
     var globalHotKey: GlobalHotKey? = nil
     var hotKeyAction: HotKeyAction = .menuBarPanel
 
+    /// Forma 2.1: use Homebrew's engines before the ones inside the app (Réglages › Moteurs).
+    var preferHomebrewTools = false
+
     // Forma 2.0: options of the tools (their popovers) and the drop tiles of the menu bar panel.
     var tools = ToolPreferences()
 
@@ -722,6 +725,7 @@ final class PreferencesStore {
             save()
             if prefs.showInMenuBar != menuBarVisible { menuBarVisible = prefs.showInMenuBar }
             if prefs.appearance != appearance { appearance = prefs.appearance }
+            if prefs.preferHomebrewTools != oldValue.preferHomebrewTools { Tool.relocate(preferHomebrew: prefs.preferHomebrewTools) }
             if prefs.historyEnabled != oldValue.historyEnabled { HistoryStore.shared.enabled = prefs.historyEnabled }
             if prefs.effectiveDockIcon != oldValue.effectiveDockIcon {
                 DispatchQueue.main.async { LaunchContext.updateDockPolicy(animated: true) }

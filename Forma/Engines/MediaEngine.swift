@@ -120,10 +120,8 @@ enum MediaEngine {
     }
 
     private static func run(_ args: [String], duration: Double, progress: @escaping @Sendable (Double) -> Void) async throws {
-        guard let ffmpeg = Tool.ffmpeg.path else {
-            throw ToolError("\(Tool.ffmpeg.label) n'est pas installé — `brew install \(Tool.ffmpeg.brewFormula)`")
-        }
-        let r = try await ProcessRunner.run(ffmpeg, args, timeout: 6 * 3600) { line in
+        let command = try await Tool.ffmpegCommand(args)
+        let r = try await ProcessRunner.run(command.path, command.arguments, timeout: 6 * 3600) { line in
             if line.hasPrefix("out_time_us=") || line.hasPrefix("out_time_ms="), let v = Double(line.split(separator: "=").last ?? "") {
                 progress(min(0.99, (v / 1_000_000) / duration))
             }

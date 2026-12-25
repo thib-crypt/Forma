@@ -6,7 +6,7 @@ import os
 import UniformTypeIdentifiers
 
 /// The audio and video tools' engine: joining clips or audio files, chapter markers, cutting an audiobook at its
-/// chapters, and slideshows. ffmpeg (Homebrew) does the work, with VideoToolbox for video like the rest of Forma;
+/// chapters, and slideshows. ffmpeg does the work, with VideoToolbox for video like the rest of Forma;
 /// AVFoundation reads chapters, ImageIO and CoreGraphics draw the slideshow's stills.
 ///
 /// Independent of the windows: it takes plain values and closures for progress, so it compiles on its own with
@@ -42,21 +42,23 @@ enum MediaAssembly {
 
     static func parse(_ json: [String: Any]) -> MediaInfo { MediaInfo(ffprobe: json) }
 
-    /// Whether this ffmpeg can bring HDR colours to SDR (`zscale` and `tonemap`, in Homebrew's ffmpeg). Asked once.
+    /// Whether this ffmpeg can bring HDR colours to SDR (`zscale` and `tonemap`, in the embedded ffmpeg and Homebrew's).
+    /// Asked once per ffmpeg.
     static func canConvertColors() async -> Bool {
-        if let known = colorSupport.withLock({ $0 }) { return known }
+        guard let ffmpeg = Tool.ffmpeg.path else { return false }
+        if let known = colorSupport.withLock({ $0[ffmpeg] }) { return known }
         var ok = false
-        if let ffmpeg = Tool.ffmpeg.path, let r = try? await ProcessRunner.run(ffmpeg, ["-hide_banner", "-filters"], timeout: 20), r.status == 0 {
+        if let r = try? await ProcessRunner.run(ffmpeg, ["-hide_banner", "-filters"], timeout: 20), r.status == 0 {
             let names = Set(String(decoding: r.stdout, as: UTF8.self).split(separator: "\n").compactMap { line in
                 line.split(separator: " ", omittingEmptySubsequences: true).dropFirst().first.map(String.init)
             })
             ok = names.contains("zscale") && names.contains("tonemap")
         }
-        colorSupport.withLock { $0 = ok }
+        colorSupport.withLock { $0[ffmpeg] = ok }
         return ok
     }
 
-    private static let colorSupport = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+    private static let colorSupport = OSAllocatedUnfairLock<[String: Bool]>(initialState: [:])
 
     // MARK: - Chapters
 
@@ -437,10 +439,11 @@ enum MediaAssembly {
     }
 
     /// Encodes with VideoToolbox, then once more in software if the hardware encoder fails (busy, size it refuses).
-    /// `.h264Stills` goes the other way round: x264 first, the media engine if x264 fails.
+    /// `.h264Stills` goes the other way round when an ffmpeg with x264 is installed: x264 first, the media engine if x264 fails.
     private static func encode(_ head: [String], video: VideoEncoder, tail: [String], duration: Double,
                                progress: @escaping @Sendable (Double) -> Void) async throws {
-        let hardwareFirst = video != .h264Stills
+        var hardwareFirst = video != .h264Stills
+        if !hardwareFirst { hardwareFirst = await Tool.gplFFmpeg() == nil }
         do {
             try await ffmpeg(head + video.args(hardware: hardwareFirst) + tail, duration: duration, progress: progress)
         } catch is CancellationError {

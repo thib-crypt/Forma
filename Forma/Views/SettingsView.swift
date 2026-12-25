@@ -671,6 +671,7 @@ struct PresetsSettings: View {
 // MARK: - Moteurs
 
 struct EnginesSettings: View {
+    @State private var store = PreferencesStore.shared
     @State private var cliInstalled = CLIInstaller.isInstalled
     @State private var cliError: String?
 
@@ -681,9 +682,10 @@ struct EnginesSettings: View {
                 LabeledContent("VideoToolbox / AudioToolbox") { Label("Intégré", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
                 ForEach(Tool.allCases, id: \.self) { t in
                     LabeledContent {
-                        if t.isAvailable {
-                            Label("Installé", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        if let source = t.source {
+                            Label(source.label, systemImage: "checkmark.circle.fill").foregroundStyle(.green).help(t.path ?? "")
                         } else {
+                            Text("Absent").foregroundStyle(.secondary)
                             Button("Copier `brew install \(t.brewFormula)`") {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString("brew install \(t.brewFormula)", forType: .string)
@@ -697,7 +699,12 @@ struct EnginesSettings: View {
                     }
                 }
             } header: { Text("Moteurs") } footer: {
-                Text("Forma privilégie les frameworks natifs d'Apple. Les outils Homebrew couvrent les formats exotiques et les optimisations avancées ; ils sont facultatifs.")
+                Text("Forma privilégie les frameworks natifs d'Apple, puis ses moteurs intégrés. Homebrew est facultatif : il ajoute les documents, le PostScript et les optimisations avancées.")
+            }
+            Section {
+                Toggle("Préférer les outils Homebrew", isOn: $store.prefs.preferHomebrewTools)
+            } footer: {
+                Text("Pour utiliser vos versions de FFmpeg, ImageMagick ou whisper.cpp quand elles sont installées. Les moteurs intégrés restent en secours.")
             }
             Section {
                 UpscaleModelRow()

@@ -1,0 +1,24 @@
+# Sources of the embedded engines, read by lib.sh: name, repository or archive, version, commit the tag must point to (or
+# the SHA-256 of the archive), licence. A tag that moved stops the build: check the new commit, then update it here.
+ffmpeg https://github.com/FFmpeg/FFmpeg.git n8.1.4 b591b1fc0f69af869a2462963b96ef8aeeb456b6 LGPL-2.1-or-later
+libass https://github.com/libass/libass.git 0.17.5 4a05d8127f525943ebf45fdc6497c9e665947f0d ISC
+freetype https://github.com/freetype/freetype.git VER-2-14-3 0a0221a1347e2f1e07c395263540026e9a0aa7c7 FTL
+fribidi https://github.com/fribidi/fribidi.git v1.0.18 15393e4937aa95bcf865d92143735746aeb654fa LGPL-2.1-or-later
+harfbuzz https://github.com/harfbuzz/harfbuzz.git 14.6.0 c7a7457b7385f33178e8cf87615ca077a810bbe7 MIT
+opus https://github.com/xiph/opus.git v1.6.1 22244de5a79bd1d6d623c32e72bf1954b56235be BSD-3-Clause
+ogg https://github.com/xiph/ogg.git v1.3.6 be05b13e98b048f0b5a0f5fa8ce514d56db5f822 BSD-3-Clause
+vorbis https://github.com/xiph/vorbis.git v1.3.7 0657aee69dec8508a0011f47f3b69d7538e9d262 BSD-3-Clause
+libvpx https://github.com/webmproject/libvpx.git v1.17.0 6df3ec34557879fff673706f4a1d9fbd0f3a6f0e BSD-3-Clause
+svtav1 https://gitlab.com/AOMediaCodec/SVT-AV1.git v4.3.0 e3d63405f9ba8219913a7276c2c47d10e5d022fe BSD-3-Clause-Clear
+dav1d https://code.videolan.org/videolan/dav1d.git 1.5.5 6c7bee685677fd997a431302be4fea8ea4017606 BSD-2-Clause
+zimg https://github.com/sekrit-twc/zimg.git release-3.0.6 f819b14e8f39d1282400b0d9543e8ef73c1b2bbd WTFPL
+libwebp https://github.com/webmproject/libwebp.git v1.6.0 4fa21912338357f89e4fd51cf2368325b59e9bd9 BSD-3-Clause
+imagemagick https://github.com/ImageMagick/ImageMagick.git 7.1.2-38 66f4398441a0cdc08324962a98b0c472f7df0cee ImageMagick
+libjxl https://github.com/libjxl/libjxl.git v0.11.2 332feb17d17311c748445f7ee75c4fb55cc38530 BSD-3-Clause
+lcms2 https://github.com/mm2/Little-CMS.git lcms2.19.1 21c582a594fe5279f90c0b93437c398f93bf62b0 MIT
+libjpeg-turbo https://github.com/libjpeg-turbo/libjpeg-turbo.git 3.2.2 1c00544ba99ec151c3f4aa3c93c099f9079950cc IJG/BSD-3-Clause
+libpng https://github.com/pnggroup/libpng.git v1.6.59 cd952f49f95bb27154ae77dbb103032d95f6e580 libpng-2.0
+libtiff https://gitlab.com/libtiff/libtiff.git v4.7.2 d01a94be176f5f6a87f7ee1c0b32e65416aa2b4d libtiff
+whisper https://github.com/ggml-org/whisper.cpp.git v1.9.6 96ec4d9823e9d0211944172da35f9f29134af990 MIT
+lame https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz 3.100 sha256:ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e LGPL-2.0-or-later
+theora https://downloads.xiph.org/releases/theora/libtheora-1.2.0.tar.gz 1.2.0 sha256:279327339903b544c28a92aeada7d0dcfd0397b59c2f368cc698ac56f515906e BSD-3-Clause

@@ -1,6 +1,6 @@
 import Foundation
 
-// « Haute qualité »: whisper.cpp's `whisper-cli` (Homebrew: `brew install whisper-cpp`) with the large-v3-turbo model,
+// « Haute qualité »: whisper.cpp's `whisper-cli` (inside Forma.app, or Homebrew's) with the large-v3-turbo model,
 // downloaded once into Forma's Application Support (with its SHA-256, resumable), plus the small Silero voice
 // detector. The audio is decoded by AVFoundation into a 16 kHz WAV first (by ffmpeg before that for the files AVFoundation
 // does not open, see `ReadableSound`), so any audio or video file works.

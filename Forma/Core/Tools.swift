@@ -2,7 +2,8 @@ import Foundation
 import os
 
 /// External engines. Everything native (ImageIO, VideoToolbox through ffmpeg, PDFKit) is used first;
-/// these binaries only cover formats macOS can't write on its own.
+/// these binaries only cover formats macOS can't write on its own. Some are inside Forma.app (EngineLocator), the others
+/// come from Homebrew.
 enum Tool: String, CaseIterable, Sendable {
     case magick, ffmpeg, ffprobe, gs, cwebp, gif2webp, cjxl, mozjpeg, pngquant, oxipng, gifsicle, pandoc, soffice
     case whisper = "whisper-cli"
@@ -56,26 +57,85 @@ enum Tool: String, CaseIterable, Sendable {
         default: rawValue
         }
     }
-    private var candidates: [String] {
+    /// Where the engine may be outside the app.
+    private var installedLocations: [String] {
         switch self {
         case .mozjpeg: ["/opt/homebrew/opt/mozjpeg/bin/cjpeg", "/usr/local/opt/mozjpeg/bin/cjpeg"]
         case .soffice: ["/Applications/LibreOffice.app/Contents/MacOS/soffice", "\(NSHomeDirectory())/Applications/LibreOffice.app/Contents/MacOS/soffice",
                         "/opt/homebrew/bin/soffice", "/usr/local/bin/soffice"]
-        default: ["/opt/homebrew/bin/\(rawValue)", "/usr/local/bin/\(rawValue)", "/opt/local/bin/\(rawValue)"]
+        default: EngineLocator.standardLocations(rawValue)
         }
     }
 
-    private static let cache: [Tool: String] = {
-        var d: [Tool: String] = [:]
-        let fm = FileManager.default
-        for t in Tool.allCases {
-            if let p = t.candidates.first(where: { fm.isExecutableFile(atPath: $0) }) { d[t] = p }
-        }
-        return d
-    }()
+    /// `Forma.app/Contents/Helpers`, found from the executable so that the `forma` link in /usr/local/bin works too.
+    static let helpersFolder: URL? = Bundle.main.executableURL?.resolvingSymlinksInPath()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Helpers", isDirectory: true)
 
-    var path: String? { Tool.cache[self] }
-    var isAvailable: Bool { path != nil }
+    private struct Registry {
+        var locator: EngineLocator
+        var found: [Tool: LocatedEngine]
+
+        init(preferHomebrew: Bool) {
+            #if arch(arm64)
+            let helpers = Tool.helpersFolder?.path
+            #else
+            let helpers: String? = nil   // the embedded engines are built for Apple silicon only
+            #endif
+            locator = EngineLocator(helpers: helpers, preferHomebrew: preferHomebrew)
+            found = [:]
+            for t in Tool.allCases {
+                found[t] = locator.locate(t.rawValue, installed: t.installedLocations,
+                                          isExecutable: FileManager.default.isExecutableFile(atPath:))
+            }
+        }
+    }
+
+    private static let registry = OSAllocatedUnfairLock(initialState: Registry(preferHomebrew: PreferencesStore.loadSnapshot().preferHomebrewTools))
+
+    /// Looks for the engines again, after a change of « Préférer les outils Homebrew ».
+    static func relocate(preferHomebrew: Bool) {
+        let fresh = Registry(preferHomebrew: preferHomebrew)
+        registry.withLock { $0 = fresh }
+    }
+
+    static func searchPath(current: String?) -> String { registry.withLock { $0.locator }.searchPath(current: current) }
+
+    private var located: LocatedEngine? { Tool.registry.withLock { $0.found[self] } }
+    var path: String? { located?.path }
+    /// Where the copy in use comes from, nil when there is none.
+    var source: EngineSource? { located?.source }
+    var isAvailable: Bool { located != nil }
+
+    // MARK: x264 / x265
+
+    /// An ffmpeg with x264 and x265: the one in use, or an installed one when the embedded build is in use. Asked once
+    /// per path.
+    static func gplFFmpeg() async -> String? {
+        var paths = [Tool.ffmpeg.path].compactMap { $0 }
+        paths += Tool.ffmpeg.installedLocations.filter { !paths.contains($0) && FileManager.default.isExecutableFile(atPath: $0) }
+        for p in paths {
+            if let known = gplSupport.withLock({ $0[p] }) { if known { return p }; continue }
+            let r = try? await ProcessRunner.run(p, ["-hide_banner", "-encoders"], timeout: 20)
+            if Task.isCancelled { return nil }
+            let list = r.map { String(decoding: $0.stdout, as: UTF8.self) } ?? ""
+            let ok = SoftwareEncoders.gpl.allSatisfy(list.contains)
+            gplSupport.withLock { $0[p] = ok }
+            if ok { return p }
+        }
+        return nil
+    }
+    private static let gplSupport = OSAllocatedUnfairLock<[String: Bool]>(initialState: [:])
+
+    /// The executable and the arguments of an ffmpeg command: one that asks for x264 or x265 goes to an ffmpeg that has
+    /// them, or to VideoToolbox when this Mac has none.
+    static func ffmpegCommand(_ arguments: [String]) async throws -> (path: String, arguments: [String]) {
+        guard let path = Tool.ffmpeg.path else { throw ToolError(Tool.ffmpeg.missingMessage) }
+        guard SoftwareEncoders.needsGPL(arguments) else { return (path, arguments) }
+        if let gpl = await gplFFmpeg() { return (gpl, arguments) }
+        return (path, SoftwareEncoders.videoToolbox(arguments))
+    }
+
+    var missingMessage: String { "\(label) n'est pas installé — `brew install \(brewFormula)`" }
 }
 
 struct ToolError: LocalizedError {
@@ -104,7 +164,7 @@ enum ProcessRunner {
         process.arguments = arguments
         if let cwd { process.currentDirectoryURL = cwd }
         var env = ProcessInfo.processInfo.environment
-        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + (env["PATH"] ?? "")
+        env["PATH"] = Tool.searchPath(current: env["PATH"])
         environment?.forEach { env[$0] = $1 }
         process.environment = env
         process.qualityOfService = .userInitiated
@@ -213,9 +273,9 @@ enum ProcessRunner {
     @discardableResult
     static func check(_ tool: Tool, _ arguments: [String], stdin: Data? = nil, cwd: URL? = nil, timeout: TimeInterval = 3600,
                       onLine: (@Sendable (String) -> Void)? = nil) async throws -> Result {
-        guard let path = tool.path else {
-            throw ToolError("\(tool.label) n'est pas installé — `brew install \(tool.brewFormula)`")
-        }
+        guard var path = tool.path else { throw ToolError(tool.missingMessage) }
+        var arguments = arguments
+        if tool == .ffmpeg { (path, arguments) = try await Tool.ffmpegCommand(arguments) }
         let r = try await run(path, arguments, stdin: stdin, cwd: cwd, timeout: timeout, onLine: onLine)
         try Task.checkCancellation()
         guard r.status == 0 else {

@@ -9,7 +9,8 @@ menu, Shortcuts and the command line. Independent project: original code, design
 ## Install
 Download the latest `Forma-<version>.dmg` from [Releases](https://github.com/thib-crypt/Forma/releases), open it and drag
 Forma to Applications. The app is signed with a Developer ID and notarized by Apple.
-Optional engines (see [Engines](#engines)) are installed with Homebrew; Forma tells you which one a format needs.
+FFmpeg, ImageMagick and whisper.cpp are inside the app: Homebrew is not needed. A few optional engines (see [Engines](#engines))
+still come from Homebrew; Forma tells you which one a format needs.
 
 ## Features
 - **Convert**: 59 image formats, 27 audio, 27 video (incl. video → animated GIF / WebP / APNG, audio extraction).
@@ -146,10 +147,16 @@ dashboard password (kept in the Keychain). Once connected:
 
 ## Engines
 Native first: ImageIO / Core Graphics (HEIC, AVIF, JPEG, PNG, TIFF, JP2, ICO, ICNS, PSD, EXR, DDS…), FFmpeg + VideoToolbox/AudioToolbox.
-Homebrew (optional): `brew install imagemagick ffmpeg ghostscript webp jpeg-xl mozjpeg pngquant oxipng gifsicle pandoc`,
-and `brew install --cask libreoffice` for faithful Word/Excel/PowerPoint layouts and spreadsheet/slide outputs.
-Tools: Vision (background removal, smart crop), Speech (fast transcription), `brew install whisper-cpp` for high-quality
-transcription, yt-dlp plus a JavaScript runtime (`deno` or `node`) for video downloads, vtracer (embedded).
+Inside the app (Apple silicon), in `Contents/Helpers`: `ffmpeg` and `ffprobe` (LGPL build), `magick`, `cwebp`, `cjxl`, `whisper-cli` and
+`vtracer`. Versions and licences: [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md).
+Homebrew (optional): `brew install ghostscript pandoc mozjpeg pngquant oxipng gifsicle webp` for PostScript, documents and
+stronger compression, and `brew install --cask libreoffice` for faithful Word/Excel/PowerPoint layouts and spreadsheet/slide outputs.
+On an Intel Mac, also `brew install ffmpeg imagemagick jpeg-xl whisper-cpp`.
+Order: the engine inside the app, then Homebrew's, then `/opt/local/bin`. Settings › Engines shows where each one comes from,
+and « Préférer les outils Homebrew » puts Homebrew's first. The embedded FFmpeg has no x264/x265 (GPL): software H.264/HEVC
+encoding uses an installed ffmpeg that has them, otherwise Apple's encoders.
+Tools: Vision (background removal, smart crop), Speech (fast transcription), whisper.cpp for high-quality transcription (its
+model is downloaded once), yt-dlp plus a JavaScript runtime (`deno` or `node`) for video downloads, vtracer.
 
 ## Updates
 Forma updates itself with [Sparkle](https://sparkle-project.org): it checks
@@ -164,8 +171,15 @@ in `project.yml` to build under your own account.
 scripts/install.sh          # xcodegen + Release build + install in /Applications + register/enable the extensions
 xcodebuild test -scheme Forma -derivedDataPath build -only-testing:FormaTests
 ```
-Vectoriser needs `Vendor/bin/vtracer` (not in git): `scripts/build-vtracer.sh` builds it with the pinned Rust toolchain;
-without it the app builds and the tool says it is unavailable.
+The embedded engines (`Vendor/bin`, not in git) are built from pinned sources, once and again when a version changes:
+```
+scripts/build-ffmpeg.sh        # ffmpeg, ffprobe
+scripts/build-imagemagick.sh   # magick, cwebp, cjxl
+scripts/build-whisper.sh       # whisper-cli
+scripts/build-vtracer.sh       # vtracer (needs the pinned Rust toolchain)
+```
+They need `brew install cmake ninja pkgconf`. `ENGINES_WORK=build/engines` keeps the sources and libraries for the next run.
+Without them the app still builds and uses Homebrew's tools; `release.sh --publish` refuses to go on if one is missing.
 `install.sh` unregisters the extensions left in `build-release/`, otherwise PlugInKit may load that copy.
 Troubleshooting: `forma finder status` (loaded copy, pending requests), `forma finder reset`,
 `forma finder menu <files…>` (prints the exact menu the Finder would show), `forma request convert --to webp <files…>`

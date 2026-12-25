@@ -11,8 +11,7 @@ enum Vectorizer {
     /// The helper inside the app, or a vtracer installed on this Mac (development builds).
     static let executable: URL? = {
         let fm = FileManager.default
-        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/vtracer")
-        let candidates = [bundled.path, "/opt/homebrew/bin/vtracer", "/usr/local/bin/vtracer"]
+        let candidates = [Tool.helpersFolder?.appendingPathComponent("vtracer").path ?? "", "/opt/homebrew/bin/vtracer", "/usr/local/bin/vtracer"]
         return candidates.first(where: fm.isExecutableFile(atPath:)).map(URL.init(fileURLWithPath:))
     }()
 

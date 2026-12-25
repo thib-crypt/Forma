@@ -1,6 +1,7 @@
 # Build products
 build/
 Vendor/bin/
+Vendor/licenses/
 build-release/
 dist/
 DerivedData/

@@ -546,6 +546,7 @@ extension CLI {
                 var e: [String: JSONValue] = ["id": .string(t.rawValue), "name": .string(t.label), "available": .bool(t.isAvailable),
                                               "purpose": .string(t.purpose)]
                 e["path"] = t.path.map(JSONValue.string) ?? .null
+                e["source"] = t.source.map { .string($0.rawValue) } ?? .null
                 e["version"] = v.map(JSONValue.string) ?? .null
                 list.append(.object(e))
             }
@@ -560,7 +561,7 @@ extension CLI {
         print("forma \(version)")
         print("build \(build) · macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)")
         for (t, v) in zip(engines, versions) {
-            let state = t.isAvailable ? (v ?? "version inconnue") : "absent (brew install \(t.brewFormula))"
+            let state = t.isAvailable ? "\(v ?? "version inconnue") (\(t.source?.label ?? ""))" : "absent (brew install \(t.brewFormula))"
             print("  \(t.label.padding(toLength: 20, withPad: " ", startingAt: 0)) \(state)")
         }
         return 0

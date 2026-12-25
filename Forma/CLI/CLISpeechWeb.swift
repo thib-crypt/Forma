@@ -7,8 +7,8 @@ extension CLI {
     PAROLE & WEB
       forma transcribe <audio|vidéo…> [--language auto|fr|en…] [--format txt|srt|vtt] [--model rapide|hq] [--terms "…"]
                                « <nom>.txt|srt|vtt » à côté de chaque fichier (-o <dossier> pour ailleurs).
-                               rapide : transcription d'Apple (défaut) ; hq : whisper.cpp (brew install whisper-cpp
-                               + modèle téléchargé depuis l'outil). Sans parole : rien n'est écrit (pas une erreur).
+                               rapide : transcription d'Apple (défaut) ; hq : whisper.cpp, intégré (modèle à
+                               télécharger une fois depuis l'outil). Sans parole : rien n'est écrit (pas une erreur).
       forma download <liens…|-> [--quality best|2160|1440|1080|720|480|360|audio] [-o <dossier>] [--subs]
                      [--format txt|srt|vtt] [--model rapide|hq]
                                MP4 lisible par QuickTime, nommé d'après le titre (« - » : liens lus sur l'entrée).

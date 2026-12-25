@@ -39,6 +39,8 @@ fi
 echo "→ vtracer $TAG (${COMMIT:0:12}) · rust $TOOLCHAIN"
 
 TARGET_DIR="$SRC/target-forma"
+# No path of this Mac in the binary (panics carry their file name).
+export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$SRC=vtracer"
 for triple in aarch64-apple-darwin x86_64-apple-darwin; do
   rustup run "$TOOLCHAIN" cargo build --manifest-path "$SRC/Cargo.toml" -p vtracer-cli --release --locked \
     --target "$triple" --target-dir "$TARGET_DIR"
@@ -49,6 +51,8 @@ lipo -create -output "$OUT" \
   "$TARGET_DIR/aarch64-apple-darwin/release/vtracer" \
   "$TARGET_DIR/x86_64-apple-darwin/release/vtracer"
 chmod 755 "$OUT"
+mkdir -p Vendor/licenses
+cat "$SRC"/LICENSE* > Vendor/licenses/vtracer-LICENSE.txt
 lipo -info "$OUT"
 "$OUT" --version 2>/dev/null || true
 echo "✓ $OUT"

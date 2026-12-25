@@ -19,12 +19,15 @@ if [[ "${1:-}" != "--no-build" ]]; then
     CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build -quiet
 fi
 codesign --verify --deep --strict "$BUILT"
-# Vectoriser's helper: copied and signed (Developer ID, no timestamp, like the rest) by the build phase.
-if [[ -x "$BUILT/Contents/Helpers/vtracer" ]]; then
-  codesign --verify --strict "$BUILT/Contents/Helpers/vtracer"
-else
-  echo "⚠︎ Contents/Helpers/vtracer absent : Vectoriser sera indisponible. Lancez scripts/build-vtracer.sh puis réinstallez." >&2
-fi
+# The engines: copied and signed (Developer ID, no timestamp, like the rest) by the build phase.
+source scripts/engines/list.sh
+for name in $ENGINES; do
+  if [[ -x "$BUILT/Contents/Helpers/$name" ]]; then
+    codesign --verify --strict "$BUILT/Contents/Helpers/$name"
+  else
+    echo "⚠︎ Contents/Helpers/$name absent : lancez scripts/$(engine_script $name) puis réinstallez." >&2
+  fi
+done
 
 # Quit the running copy (it finishes or cancels its batch first).
 if pgrep -xq "$APP_NAME"; then  # whichever copy is running

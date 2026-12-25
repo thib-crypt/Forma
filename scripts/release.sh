@@ -41,10 +41,17 @@ VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$BUILT/
 # The app is not sandboxed, so Sparkle's XPC services are not needed.
 FW="$BUILT/Contents/Frameworks/Sparkle.framework"
 rm -rf "$FW/Versions/B/XPCServices" "$FW/XPCServices"
-# The vtracer helper (Vectoriser) is signed by the build phase; signed again here with the same flags as the rest.
-HELPERS=()
-[[ -x "$BUILT/Contents/Helpers/vtracer" ]] && HELPERS+=("$BUILT/Contents/Helpers/vtracer") \
-  || echo "⚠︎ Contents/Helpers/vtracer absent : Vectoriser sera indisponible (scripts/build-vtracer.sh)." >&2
+# The engines are signed by the build phase; checked, then signed again here with the same flags as the rest.
+source scripts/engines/list.sh
+HELPERS=(); MISSING=()
+for name in $ENGINES; do
+  [[ -x "$BUILT/Contents/Helpers/$name" ]] && HELPERS+=("$BUILT/Contents/Helpers/$name") || MISSING+=("$name (scripts/$(engine_script $name))")
+done
+if (( ${#MISSING} )); then
+  echo "⚠︎ Contents/Helpers: ${(j:, :)MISSING} missing." >&2
+  if (( PUBLISH )); then echo "✗ A published app must hold every engine." >&2; exit 1; fi
+fi
+(( ${#HELPERS} )) && scripts/engines/check.sh $HELPERS
 for target in "$FW/Versions/B/Autoupdate" "$FW/Versions/B/Updater.app" "$FW" "${HELPERS[@]}"; do
   codesign --force --sign "$SIGN_ID" --options runtime --timestamp "$target"
 done

@@ -36,7 +36,7 @@ enum CLI {
             }
             return 0
         case "tools":
-            for t in Tool.allCases { print("\(t.isAvailable ? "✓" : "✗") \(t.label.padding(toLength: 18, withPad: " ", startingAt: 0)) \(t.path ?? "brew install \(t.brewFormula)")") }
+            for t in Tool.allCases { print("\(t.isAvailable ? "✓" : "✗") \(t.label.padding(toLength: 18, withPad: " ", startingAt: 0)) \(t.path.map { "\($0) (\(t.source?.label ?? ""))" } ?? "brew install \(t.brewFormula)")") }
             return 0
         case "history": return history(rest)
         case "optimize": return optimize(rest)
@@ -594,7 +594,7 @@ enum CLI {
                                dans le sens de la plupart des fichiers ; --trim une fois vaut pour toutes les vidéos ;
                                --device phone montre chaque image sur l'écran d'un téléphone dessiné, --mockup dans
                                l'écran d'une maquette (PNG dont l'écran est transparent ou uni, trouvé tout seul).
-      Ces commandes acceptent aussi --overwrite, --json et --quiet. Il faut FFmpeg (brew install ffmpeg).
+      Ces commandes acceptent aussi --overwrite, --json et --quiet. FFmpeg est intégré (sur Mac Intel : brew install ffmpeg).
     OUTILS IMAGE
       forma crop <images|pdf…> [--top N] [--bottom N] [--left N] [--right N] [--auto-trim] [--fuzz 0-50]
                  [--ratio L:H [--anchor center|top|bottom|left|right|smart]] [-o <dossier>]
