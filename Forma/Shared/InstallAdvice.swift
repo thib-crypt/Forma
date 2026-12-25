@@ -10,7 +10,7 @@ enum InstallAdvice: Equatable, Sendable {
     static let homebrewPage = "https://brew.sh/fr"
     /// Engines with an official macOS installer, by formula.
     static let installers = ["pandoc": "https://pandoc.org/installing.html",
-                             "--cask libreoffice": "https://fr.libreoffice.org/download/telecharger-libreoffice/"]
+                             "--cask libreoffice": "https://fr.libreoffice.org/download/"]
 
     static func make(formula: String, hasHomebrew: Bool) -> InstallAdvice {
         let command = "brew install \(formula)"
