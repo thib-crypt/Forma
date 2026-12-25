@@ -172,6 +172,11 @@ enum PreviewRenderer {
     }
 
     /// Oriented decode, capped at 8K per side. ImageIO first, ImageMagick for exotic formats, Quick Look last.
+    /// A temporary file read into memory: ImageIO may decode later, when the file is gone.
+    private static func inMemorySource(_ url: URL) -> CGImageSource? {
+        (try? Data(contentsOf: url)).flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+    }
+
     static func loadImage(_ url: URL) async -> CGImage? {
         if let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
            CGImageSourceGetCount(src) > 0 {
@@ -187,7 +192,7 @@ enum PreviewRenderer {
             let tmp = cacheDir.appendingPathComponent(UUID().uuidString + ".png")
             defer { try? FileManager.default.removeItem(at: tmp) }
             if (try? await ProcessRunner.check(.magick, [url.path + "[0]", "-auto-orient", tmp.path], timeout: 60)) != nil,
-               let src = CGImageSourceCreateWithURL(tmp as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+               let src = inMemorySource(tmp), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) {
                 return img
             }
         }
@@ -202,7 +207,7 @@ enum PreviewRenderer {
         let args = ["-hide_banner", "-nostdin", "-y", "-ss", String(format: "%.3f", max(0, seconds)), "-i", url.path,
                     "-frames:v", "1", "-f", "image2", "-c:v", "png", tmp.path]
         guard (try? await ProcessRunner.check(.ffmpeg, args, timeout: 60)) != nil else { return nil }
-        guard let src = CGImageSourceCreateWithURL(tmp as CFURL, nil) else { return nil }
+        guard let src = inMemorySource(tmp) else { return nil }
         return CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
 

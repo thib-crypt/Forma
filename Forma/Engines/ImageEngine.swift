@@ -185,15 +185,23 @@ enum ImageEngine {
         if job.inputClass == .exotic || job.inputClass == .svg || (job.inputClass == .raw && !nativeCanRead(url)) {
             let tmp = OutputResolver.tempURL(ext: "png", near: job.near)
             var args = [url.path + "[0]"]
-            if job.inputClass == .svg { args = ["-background", "none", "-density", "\(max(96, job.settings.pdfDPI))", url.path] }
+            if job.inputClass == .svg { args = ["-background", "none", "-density", "\(max(96, job.settings.pdfDPI))"]
+                // The embedded ImageMagick has no font list: without a font, an SVG with text fails.
+                if Tool.magick.source == .embedded { args += ["-font", "/System/Library/Fonts/Helvetica.ttc"] }
+                args.append(url.path)
+            }
             args += ["-auto-orient", "PNG64:" + tmp.path]
             try await ProcessRunner.check(.magick, args, timeout: 600)
             url = tmp; cleanup = tmp
         }
 
         return try autoreleasepool { () throws -> Decoded? in
-            guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-                  CGImageSourceGetCount(src) > 0 else { return nil }
+            // The intermediate file is read into memory: ImageIO may decode only when the image is written, and the file is
+            // gone by then.
+            let options = [kCGImageSourceShouldCache: false] as CFDictionary
+            let source = cleanup == nil ? CGImageSourceCreateWithURL(url as CFURL, options)
+                : CGImageSourceCreateWithData(try Data(contentsOf: url) as CFData, options)
+            guard let src = source, CGImageSourceGetCount(src) > 0 else { return nil }
             let index = min(max(0, job.frameIndex), CGImageSourceGetCount(src) - 1)
             var props = (CGImageSourceCopyPropertiesAtIndex(src, index, nil) as? [CFString: Any]) ?? [:]
             let w = props[kCGImagePropertyPixelWidth] as? Int ?? 0

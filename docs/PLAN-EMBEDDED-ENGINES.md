@@ -91,3 +91,19 @@ Sur le modèle de `scripts/build-vtracer.sh` : tag épinglé, vérification du c
 - Mac Intel : supporté ou non ? (double la taille si universel)
 - Quels outils de compression (pngquant, oxipng, gifsicle) embarquer, selon leur licence ?
 - Versionner les binaires construits, ou les reconstruire à chaque release ?
+
+## État (2026-12-25, branche `embedded-engines`)
+
+Lots 1 à 3 faits : `ffmpeg`, `ffprobe`, `magick`, `cwebp`, `cjxl` et `whisper-cli` sont dans `Contents/Helpers`.
+
+Décisions prises par défaut, à confirmer :
+- **Mac Intel** : moteurs arm64 seulement ; sur Intel, Forma cherche Homebrew comme avant.
+- **Compression** : pngquant et gifsicle (GPL) exclus. mozjpeg et oxipng (permissifs) possibles plus tard. `cwebp` et `cjxl`
+  embarqués, car leurs bibliothèques sont déjà construites pour ImageMagick.
+- **Binaires** : non versionnés ; construits une fois dans `Vendor/bin`, à refaire quand `scripts/engines/sources.txt` change.
+  `release.sh --publish` refuse une app incomplète.
+- **yt-dlp** : non embarqué, Forma l'installe et le met à jour déjà.
+- **libheif, OpenJPEG, LibRaw** : non inclus, macOS lit et écrit ces formats.
+- **x264 / x265** (GPL) : absents. Un encodage logiciel passe par un ffmpeg installé qui les a, sinon par VideoToolbox.
+
+Taille du DMG : 19 Mo (2.0) → 59 Mo.

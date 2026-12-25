@@ -25,9 +25,9 @@ b_jxl() {
     -DJPEGXL_ENABLE_JNI=OFF -DJPEGXL_ENABLE_SJPEG=OFF -DJPEGXL_ENABLE_OPENEXR=OFF -DJPEGXL_ENABLE_PLUGINS=OFF -DJPEGXL_ENABLE_JPEGLI=OFF \
     -DJPEGXL_ENABLE_VIEWERS=OFF -DJPEGXL_ENABLE_DEVTOOLS=OFF -DJPEGXL_ENABLE_TCMALLOC=OFF -DJPEGXL_FORCE_SYSTEM_BROTLI=OFF
 }
-b_cwebp() {
+b_cwebp() {   # WEBP_LINK_STATIC=OFF: otherwise libwebp drops TIFF, the format Forma gives to cwebp
   cmake -G Ninja -S "$SRC/libwebp" -B . -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PREFIX" -DCMAKE_IGNORE_PREFIX_PATH="/opt/homebrew;/usr/local;/opt/local" \
-    -DCMAKE_FIND_FRAMEWORK=LAST -DCMAKE_OSX_ARCHITECTURES=arm64 -DBUILD_SHARED_LIBS=OFF "${WEBP_OPTIONS[@]}" -DWEBP_BUILD_CWEBP=ON \
+    -DCMAKE_FIND_FRAMEWORK=LAST -DCMAKE_OSX_ARCHITECTURES=arm64 -DBUILD_SHARED_LIBS=OFF "${WEBP_OPTIONS[@]}" -DWEBP_BUILD_CWEBP=ON -DWEBP_LINK_STATIC=OFF \
     -DCMAKE_EXE_LINKER_FLAGS="-L$PREFIX/lib" -DCMAKE_CXX_STANDARD_LIBRARIES="-ltiff -ljpeg -lz" -DCMAKE_C_STANDARD_LIBRARIES="-ltiff -ljpeg -lz"
   cmake --build . -j $JOBS --target cwebp
 }
@@ -58,6 +58,7 @@ step imagemagick b_magick
 
 require "ImageMagick delegates" "$("$BUILD/imagemagick/utilities/magick" -version)" bzlib freetype jng jpeg jxl lcms png tiff webp xml zlib
 deliver "$BUILD/imagemagick/utilities/magick"
+if strings -a "$BUILD/cwebp/cwebp" | grep "TIFF support not compiled" >/dev/null; then echo "✗ cwebp: no TIFF" >&2; exit 1; fi
 deliver "$BUILD/cwebp/cwebp"
 deliver "$BUILD/libjxl/tools/cjxl"
 license imagemagick LICENSE; license libjxl LICENSE; cp "$SRC/libjxl/PATENTS" "$LICENSES/libjxl-PATENTS.txt"
