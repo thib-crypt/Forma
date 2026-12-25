@@ -76,7 +76,7 @@ enum MediaEngine {
     // MARK: Entry
 
     static func process(_ job: Job, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
-        guard Tool.ffmpeg.isAvailable else { throw ToolError("FFmpeg n'est pas installé — `brew install ffmpeg`.") }
+        guard Tool.ffmpeg.isAvailable else { throw ToolError(Tool.ffmpeg.missingMessage) }
         if let s = job.subtitle, !FileManager.default.fileExists(atPath: s.url.path) {
             throw ToolError("Les sous-titres « \(s.url.lastPathComponent) » n'existent plus. Retirez-les ou choisissez-en d'autres dans les options de la vidéo.")
         }

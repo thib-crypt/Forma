@@ -135,7 +135,9 @@ enum Tool: String, CaseIterable, Sendable {
         return (path, SoftwareEncoders.videoToolbox(arguments))
     }
 
-    var missingMessage: String { "\(label) n'est pas installé — `brew install \(brewFormula)`" }
+    /// How to get it on this Mac, with or without Homebrew.
+    var installAdvice: InstallAdvice { .make(formula: brewFormula, hasHomebrew: InstallAdvice.hasHomebrew) }
+    var missingMessage: String { "\(label) n'est pas installé — \(installAdvice.text)" }
 }
 
 struct ToolError: LocalizedError {

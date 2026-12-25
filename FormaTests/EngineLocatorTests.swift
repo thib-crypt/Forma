@@ -61,3 +61,20 @@ struct SoftwareEncodersTests {
         #expect(SoftwareEncoders.videoToolbox(a) == a)
     }
 }
+
+@Suite("Moteurs · conseil d'installation")
+struct InstallAdviceTests {
+    @Test func brewCommandOnlyWithHomebrew() {
+        #expect(InstallAdvice.make(formula: "ghostscript", hasHomebrew: true) == .brew(command: "brew install ghostscript"))
+        #expect(InstallAdvice.make(formula: "ghostscript", hasHomebrew: false) == .homebrewFirst(command: "brew install ghostscript"))
+    }
+
+    @Test func officialInstallerWithoutHomebrew() {
+        for formula in ["pandoc", "--cask libreoffice"] {
+            let advice = InstallAdvice.make(formula: formula, hasHomebrew: false)
+            #expect(advice.page != nil)
+            #expect(!advice.text.contains("brew"))
+            #expect(InstallAdvice.make(formula: formula, hasHomebrew: true).page == nil)
+        }
+    }
+}

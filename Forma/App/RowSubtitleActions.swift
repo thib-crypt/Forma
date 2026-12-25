@@ -271,7 +271,7 @@ final class RowSubtitleActions {
         switch problem {
         case .whisperMissing:
             alert.messageText = "whisper.cpp n'est pas installé"
-            alert.informativeText = "La transcription « Haute qualité », choisie dans Transcrire, a besoin de whisper-cli. Dans le Terminal : brew install whisper-cpp. Ou choisissez « Rapide » dans les options de Transcrire."
+            alert.informativeText = "La transcription « Haute qualité », choisie dans Transcrire, a besoin de whisper-cli. Pour l'obtenir : \(Tool.whisper.installAdvice.text). Ou choisissez « Rapide » dans les options de Transcrire."
             alert.addButton(withTitle: "Ouvrir Transcrire")
             alert.addButton(withTitle: "Annuler")
             if alert.runModal() == .alertFirstButtonReturn { model.open(.transcribe) }

@@ -465,7 +465,7 @@ enum MediaAssembly {
     }
 
     private static func requireFFmpeg() throws {
-        guard Tool.ffmpeg.isAvailable else { throw ToolError("FFmpeg n'est pas installé — `brew install ffmpeg`.") }
+        guard Tool.ffmpeg.isAvailable else { throw ToolError(Tool.ffmpeg.missingMessage) }
     }
 
     // MARK: - Helpers

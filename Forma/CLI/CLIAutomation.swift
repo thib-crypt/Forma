@@ -561,7 +561,7 @@ extension CLI {
         print("forma \(version)")
         print("build \(build) · macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)")
         for (t, v) in zip(engines, versions) {
-            let state = t.isAvailable ? "\(v ?? "version inconnue") (\(t.source?.label ?? ""))" : "absent (brew install \(t.brewFormula))"
+            let state = t.isAvailable ? "\(v ?? "version inconnue") (\(t.source?.label ?? ""))" : "absent (\(t.installAdvice.text))"
             print("  \(t.label.padding(toLength: 20, withPad: " ", startingAt: 0)) \(state)")
         }
         return 0

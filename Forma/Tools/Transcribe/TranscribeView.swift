@@ -321,7 +321,7 @@ struct TranscriptionModelSetupView: View {
     private var cliMissing: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("whisper.cpp est aussi nécessaire", systemImage: "terminal").font(.headline)
-            Text("Installez-le avec Homebrew, dans le Terminal :").font(.callout).foregroundStyle(.secondary)
+            Text(InstallAdvice.hasHomebrew ? "Installez-le avec Homebrew, dans le Terminal :" : "Installez d'abord Homebrew (brew.sh), puis dans le Terminal :").font(.callout).foregroundStyle(.secondary)
             HStack {
                 Text("brew install whisper-cpp").font(.system(.callout, design: .monospaced)).textSelection(.enabled)
                 Spacer()
@@ -388,7 +388,7 @@ struct TranscriptionModelsSection: View {
     private var hqDetail: String {
         var s = "Whisper large-v3-turbo, 99 langues."
         if case .failed(let m) = models.state { s += " \(m)" }
-        if !models.hasCLI { s += " Demande aussi whisper-cli : brew install whisper-cpp." }
+        if !models.hasCLI { s += " Demande aussi whisper-cli : \(Tool.whisper.installAdvice.text)." }
         return s
     }
 }

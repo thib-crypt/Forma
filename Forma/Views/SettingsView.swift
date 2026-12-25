@@ -326,7 +326,7 @@ struct ImageCompressionSection: View {
             Toggle("JPEG progressif", isOn: $store.prefs.processing.image.progressiveJPEG)
             Toggle("Optimisation MozJPEG", isOn: $store.prefs.processing.image.useMozJPEG)
                 .disabled(!Tool.mozjpeg.isAvailable)
-                .help(Tool.mozjpeg.isAvailable ? "" : "brew install mozjpeg")
+                .help(Tool.mozjpeg.isAvailable ? "" : Tool.mozjpeg.missingMessage)
             Picker("Effort WebP / AVIF / JPEG XL", selection: $store.prefs.processing.image.effort) {
                 Text("Rapide").tag(3); Text("Équilibré").tag(6); Text("Maximal").tag(9)
             }
@@ -672,8 +672,15 @@ struct PresetsSettings: View {
 
 struct EnginesSettings: View {
     @State private var store = PreferencesStore.shared
+    /// Raised by each new search for the engines, to redraw the list.
+    @State private var checks = 0
     @State private var cliInstalled = CLIInstaller.isInstalled
     @State private var cliError: String?
+
+    private func recheck() {
+        Tool.relocate(preferHomebrew: store.prefs.preferHomebrewTools)
+        checks += 1
+    }
 
     var body: some View {
         Form {
@@ -686,10 +693,17 @@ struct EnginesSettings: View {
                             Label(source.label, systemImage: "checkmark.circle.fill").foregroundStyle(.green).help(t.path ?? "")
                         } else {
                             Text("Absent").foregroundStyle(.secondary)
-                            Button("Copier `brew install \(t.brewFormula)`") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString("brew install \(t.brewFormula)", forType: .string)
-                            }.controlSize(.small)
+                            switch t.installAdvice {
+                            case .brew(let command):
+                                Button("Copier `\(command)`") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(command, forType: .string)
+                                }.controlSize(.small)
+                            case .download:
+                                if let page = t.installAdvice.page { Link("Télécharger…", destination: page) }
+                            case .homebrewFirst:
+                                Text("avec Homebrew").font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                     } label: {
                         VStack(alignment: .leading) {
@@ -698,6 +712,16 @@ struct EnginesSettings: View {
                         }
                     }
                 }
+                .id(checks)
+                LabeledContent("Homebrew") {
+                    if InstallAdvice.hasHomebrew {
+                        Label("Détecté", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    } else {
+                        Text("Absent, facultatif").foregroundStyle(.secondary)
+                        if let page = URL(string: InstallAdvice.homebrewPage) { Link("En savoir plus…", destination: page) }
+                    }
+                }
+                Button("Vérifier à nouveau") { recheck() }
             } header: { Text("Moteurs") } footer: {
                 Text("Forma privilégie les frameworks natifs d'Apple, puis ses moteurs intégrés. Homebrew est facultatif : il ajoute les documents, le PostScript et les optimisations avancées.")
             }
@@ -724,6 +748,7 @@ struct EnginesSettings: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { recheck() }
     }
 }
 

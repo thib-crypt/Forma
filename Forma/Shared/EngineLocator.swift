@@ -55,7 +55,11 @@ struct EngineLocator: Sendable {
     }
 
     static func source(ofInstalled path: String) -> EngineSource {
-        path.hasPrefix("/opt/homebrew/") || path.hasPrefix("/usr/local/") ? .homebrew : .other
+        #if arch(arm64)
+        path.hasPrefix("/opt/homebrew/") ? .homebrew : .other   // /usr/local: official installers (Pandoc)
+        #else
+        path.hasPrefix("/usr/local/") ? .homebrew : .other
+        #endif
     }
 }
 

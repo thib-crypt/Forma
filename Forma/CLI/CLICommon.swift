@@ -287,7 +287,7 @@ extension CLI {
         case is MediaToolError: return .unsupportedFormat
         case let e as ToolError:
             let m = e.message
-            if m.contains("brew install") || m.contains("n'est pas installé") || m.contains("est nécessaire") { return .toolMissing }
+            if m.contains("brew install") || m.contains("n'est pas installé") || m.contains("est nécessaire") || m.contains("https://brew.sh") { return .toolMissing }
             if m.contains("n'existe plus") || m.contains("introuvable") { return .inputMissing }
             if m.contains("pas pris en charge") || m.contains("ne peut pas être converti") || m.contains("ne peut être converti")
                 || m.contains("Choisissez un format") || m.contains("ne prend pas") { return .unsupportedFormat }

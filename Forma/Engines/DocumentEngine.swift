@@ -17,7 +17,7 @@ enum DocumentEngine {
             // Same-format PDF compression, or EPS/AI → PDF (vector preserved).
             guard Tool.gs.isAvailable else {
                 if inExt == "pdf" || inExt == "ai" { try FileManager.default.copyItem(at: job.input, to: out); return ProducedFile(url: out) }
-                throw ToolError("Ghostscript est nécessaire (`brew install ghostscript`).")
+                throw ToolError(Tool.gs.missingMessage)
             }
             var args = ["-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pdfwrite", "-dCompatibilityLevel=1.6",
                         "-dDetectDuplicateImages=true", "-dCompressFonts=true", "-dSubsetFonts=true"]

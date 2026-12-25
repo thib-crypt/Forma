@@ -196,7 +196,7 @@ enum OfficeEngine {
     }
 
     private static func libreOfficeMissing(_ what: String) -> ToolError {
-        ToolError("\(what) demande LibreOffice — `brew install --cask libreoffice`, puis relancez Forma.")
+        ToolError("\(what) demande LibreOffice, qui n'est pas installé — \(Tool.soffice.installAdvice.text), puis relancez Forma.")
     }
 
     // MARK: - Pandoc
@@ -206,7 +206,7 @@ enum OfficeEngine {
     static func pandoc(_ input: URL, from reader: String, to writer: String, format: FormatDescriptor?, dest: URL,
                        title: String, extraArgs: [String] = []) async throws -> URL? {
         guard Tool.pandoc.isAvailable else {
-            throw ToolError("Pandoc est nécessaire pour ce format — `brew install pandoc`.")
+            throw ToolError("Pandoc est nécessaire pour ce format — \(Tool.pandoc.installAdvice.text)")
         }
         let dir = dest.deletingLastPathComponent()
         var args = [input.path, "-f", reader, "-t", writer, "-o", dest.path,

@@ -36,7 +36,7 @@ enum TranscriptionError: LocalizedError, Equatable {
         case .languageNotDetected(let code?):
             "La langue semble être : \(TranscriptionLanguages.name(code).lowercased()). Son modèle n'est pas encore installé : choisissez « \(TranscriptionLanguages.name(code)) » dans les options, il s'installera une fois pour toutes."
         case .modelInstallFailed(let detail): "Le modèle de langue d'Apple n'a pas pu s'installer : \(detail)"
-        case .whisperMissing: "whisper-cli n'est pas installé. Dans le Terminal : brew install whisper-cpp"
+        case .whisperMissing: Tool.whisper.missingMessage
         case .modelMissing: "Le modèle « Haute qualité » n'est pas sur ce Mac. Téléchargez-le depuis l'outil Transcrire."
         case .whisperFailed(let detail): "La transcription s'est arrêtée sur une erreur : \(detail)"
         }
@@ -197,7 +197,7 @@ struct ReadableSound: Sendable {
         let name = url.lastPathComponent
         let duration = try await FFSound.probe(url)      // no audio stream, or not readable at all: says so
         guard let ffmpeg = Tool.ffmpeg.path else {
-            throw TranscriptionError.unreadable(name, "macOS ne lit pas ce format ; installez FFmpeg (brew install ffmpeg)")
+            throw TranscriptionError.unreadable(name, "macOS ne lit pas ce format ; \(Tool.ffmpeg.missingMessage)")
         }
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.appendingPathComponent("forma-sound-\(UUID().uuidString)", isDirectory: true)
@@ -239,7 +239,7 @@ enum FFSound {
     static func probe(_ url: URL) async throws -> Double {
         let name = url.lastPathComponent
         guard let ffprobe = Tool.ffprobe.path else {
-            throw TranscriptionError.unreadable(name, "macOS ne lit pas ce format ; installez FFmpeg (brew install ffmpeg)")
+            throw TranscriptionError.unreadable(name, "macOS ne lit pas ce format ; \(Tool.ffmpeg.missingMessage)")
         }
         let r = try await ProcessRunner.run(ffprobe, ["-v", "error", "-select_streams", "a", "-show_entries",
                                                       "stream=index,duration:format=duration", "-of", "json", url.path],
