@@ -4,24 +4,21 @@
     <title>Forma</title>
     <link>https://github.com/thib-crypt/Forma</link>
     <item>
-      <title>Forma 2.0</title>
-      <pubDate>Fri, 25 Dec 2026 17:59:51 +0000</pubDate>
-      <sparkle:version>117</sparkle:version>
-      <sparkle:shortVersionString>2.0</sparkle:shortVersionString>
+      <title>Forma 2.1</title>
+      <pubDate>Sun, 27 Dec 2026 08:18:08 +0000</pubDate>
+      <sparkle:version>122</sparkle:version>
+      <sparkle:shortVersionString>2.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <sparkle:fullReleaseNotesLink>https://github.com/thib-crypt/Forma/releases/tag/v2.0</sparkle:fullReleaseNotesLink>
+      <sparkle:fullReleaseNotesLink>https://github.com/thib-crypt/Forma/releases/tag/v2.1</sparkle:fullReleaseNotesLink>
       <description><![CDATA[<ul>
-<li>New sidebar with 15 tools in five sections (⌘1…⌘9), each with its own options, history and undo</li>
-<li>Image: Crop (smart anchor), Remove background, Upscale, Vectorize (vtracer), App icons</li>
-<li>Video &amp; audio: Combine videos, Slideshow with device frames, Merge audio (M4B chapters), Split by chapters, Download a video (yt-dlp)</li>
-<li>Transcribe: on-device speech recognition or whisper.cpp, TXT/SRT/VTT, and burned-in subtitles when converting</li>
-<li>PDF: Combine, Split, Organize pages, Images to PDF</li>
-<li>Estimated output size per row in Compress</li>
-<li>Finder menu, Share panel, recipes, watched folders and `forma://tool/…` links follow the new tools</li>
-<li>CLI: one command per tool, NDJSON events, typed exit codes, stdin inputs</li>
-<li>Many safety and robustness fixes (quit while a tool runs, files never overwritten silently, bounded inputs)</li>
+<li>Homebrew is now optional: FFmpeg, ImageMagick, cwebp, cjxl and whisper.cpp are built into Forma (Apple silicon; Intel Macs still use Homebrew)</li>
+<li>Fixed: SVG and rare image formats could not be opened on macOS 27</li>
+<li>New setting in Engines: prefer the Homebrew tools when they are installed</li>
+<li>Without Homebrew, Forma points to the official installers for the remaining optional tools (such as LibreOffice)</li>
+<li>H.264 and HEVC are encoded by Apple's VideoToolbox; software encoding with x264/x265 needs your own FFmpeg</li>
+<li>The download is larger (about 60 MB instead of 19 MB) because the engines are included</li>
 </ul>]]></description>
-      <enclosure url="https://github.com/thib-crypt/Forma/releases/download/v2.0/Forma-2.0.dmg" sparkle:edSignature="oQ1gzyzUThC5YL1+wZp9snZeVQo4EfsZmJXBpS/OO5SgI9rNJTd4p0V3/XILaU54wwQaXeAr7ZM7O/4wneEIAw==" length="19527901" type="application/octet-stream"/>
+      <enclosure url="https://github.com/thib-crypt/Forma/releases/download/v2.1/Forma-2.1.dmg" sparkle:edSignature="Dpmxg6H5WmCru+HKq8gnZO8s0JThpeGCg238u3/FlEuLjj2TvV341wFWfNTisJjlWC0Y9GgE9ehoa29ccK7cBA==" length="60751388" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
